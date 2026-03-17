@@ -32,6 +32,14 @@ make frontend  # Vite on http://localhost:5173
 
 Then open **http://localhost:5173**.
 
+## Contributing
+
+Contributions are welcome. By submitting a pull request, you agree to the [Contributor License Agreement](CLA.md).
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENCE) — free to use, modify, and share for noncommercial purposes. For commercial licensing, contact nicelir1996@gmail.com.
+
 ## Project structure
 
 ```
