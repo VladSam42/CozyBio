@@ -1,0 +1,66 @@
+---
+description: Frontend codebase conventions (Vite + React + Tailwind + shadcn + Zustand)
+globs: frontend/**/*.{ts,tsx,css}
+alwaysApply: false
+---
+
+# Frontend Conventions
+
+## Architecture
+
+Single-page React app (Vite, no router yet). Separation of concerns via layers:
+
+- **Stores** (`src/stores/`) — Zustand stores. All backend communication and shared state lives here. One store per domain (connection, project, execution, chat).
+- **Hooks** (`src/hooks/`) — Custom hooks that wire stores to side effects (WebSocket, polling) or derive view-ready state. Keep hooks thin.
+- **Components** (`src/components/`) — React components. No direct `fetch` calls, no business logic. Read from stores via selectors, dispatch actions.
+- **Lib** (`src/lib/`) — Pure utilities and API client functions. No React imports.
+- **UI primitives** (`src/components/ui/`) — shadcn components only. Never edit these manually; use `pnpm dlx shadcn@latest add <component>`.
+
+## Directory Structure
+
+```
+src/
+├── main.tsx
+├── App.tsx              # Root layout, panel wiring
+├── index.css            # Tailwind + shadcn tokens
+├── components/
+│   ├── ui/              # shadcn primitives (do not edit manually)
+│   ├── explorer-view.tsx
+│   ├── graph-view.tsx
+│   ├── chat-panel.tsx
+│   └── project-panel.tsx
+├── hooks/               # Custom hooks (use-backend, use-*)
+├── stores/              # Zustand stores (connection, project, etc.)
+├── lib/                 # api.ts, utils.ts, pure helpers
+└── assets/              # Static assets
+```
+
+## Zustand Patterns
+
+```typescript
+// ✅ Typed store with actions
+export const useProjectStore = create<ProjectState>((set) => ({
+  nodes: [],
+  addNode: (n) => set((s) => ({ nodes: [...s.nodes, n] })),
+}))
+
+// ✅ Select only what you need (avoids re-renders)
+const nodes = useProjectStore((s) => s.nodes)
+
+// ❌ Don't select the entire store
+const store = useProjectStore()
+```
+
+## Styling
+
+- Tailwind utility classes only. No CSS modules, no inline `style` props, no custom CSS files (except `index.css` for tokens).
+- Use shadcn semantic tokens: `bg-background`, `text-foreground`, `text-muted-foreground`, `border`, `bg-muted`.
+- Icons: `lucide-react`. Use `className="size-N"` for sizing.
+
+## Naming
+
+- **Files:** `kebab-case.ts` / `kebab-case.tsx`
+- **Components:** `PascalCase` exports, named exports (not default) for components. `App.tsx` is the sole exception.
+- **Hooks:** `use-kebab-case.ts`, export `useHookName`
+- **Stores:** `kebab-case.ts` in `stores/`, export `useXxxStore`
+- **Types:** Colocate with the code that uses them. Move to `src/types/` only when shared by 3+ files.

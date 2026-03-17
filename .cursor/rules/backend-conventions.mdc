@@ -1,0 +1,60 @@
+---
+description: Backend codebase conventions (FastAPI + Python + uv)
+globs: backend/**/*.py
+alwaysApply: false
+---
+
+# Backend Conventions
+
+## Architecture
+
+FastAPI app serving REST + WebSocket. The frontend is a separate Vite dev server in dev; in production the backend serves the built frontend as static files.
+
+- **Package layout:** `src/backend/` (PEP 621, built with uv).
+- **Entry point:** `backend.main:app` — run with `uv run uvicorn backend.main:app --reload`.
+- **All HTTP routes** are prefixed with `/api/`. WebSocket at `/ws`.
+
+## Module Structure
+
+Start flat. Split into modules only when `main.py` becomes unwieldy:
+
+```
+src/backend/
+├── __init__.py
+├── main.py              # FastAPI app, middleware, routes (flat for now)
+├── routers/             # (future) APIRouter modules when main.py grows
+├── nodes/               # (future) Built-in node definitions
+├── runner/              # (future) Graph executor
+├── agent/               # (future) deepagents middleware + tools
+└── storage.py           # (future) Path resolution, Zarr URL generation
+```
+
+Don't create the `routers/`, `nodes/`, etc. directories until they're needed.
+
+## FastAPI Patterns
+
+```python
+# ✅ Async endpoints
+@app.get("/api/projects")
+async def list_projects():
+    ...
+
+# ✅ Pydantic models for request/response bodies
+class RunRequest(BaseModel):
+    project_path: str
+
+@app.post("/api/run")
+async def run_pipeline(req: RunRequest):
+    ...
+
+# ❌ Don't use sync def for endpoints — FastAPI runs them in a threadpool
+# ❌ Don't put business logic directly in endpoint functions — extract to plain functions/classes
+```
+
+## Style
+
+- **Type hints everywhere.** All function signatures, return types, variables where not obvious.
+- **Async by default.** Use `async def` for endpoints and I/O. Use sync helpers for pure computation.
+- **Naming:** `snake_case` for everything (modules, functions, variables). `PascalCase` for classes and Pydantic models.
+- **No star imports.** Explicit imports only.
+- **Dependencies:** Managed via `pyproject.toml` + `uv`. Don't pin exact versions in pyproject.toml (uv.lock handles that). Use `>=` lower bounds.
