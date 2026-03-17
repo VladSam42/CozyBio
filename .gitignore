@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.eggs/
+
+# uv
+backend/.venv/
+
+# Node / pnpm
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+*.sw?
+*.suo
+
+# Reference libraries (cloned for architecture analysis, not part of the project)
+ComfyUI/
+neuroglancer/
+molstar/
+vtk-js/
+bioio/
+bioformats/
+deepagents/
+
+# CozyBio runtime
+*.local

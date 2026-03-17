@@ -1,0 +1,12 @@
+---
+description: Enforce economic coding practices and bloat prevention.
+alwaysApply: true
+---
+
+# Economic Coding Standards
+Writing economic code is a sign of true proficiency. You must prioritize efficiency and simplicity to prevent codebase bloat. Remember that we are also a small pre-PMF startup.
+
+## Rules
+1.  **Analyze First**: Thoroughly consider what needs to be achieved. Determine the most economical, while still maintainable and professional way to achieve it before writing code.
+2.  **Prevent Bloat**: Avoid unnecessary abstractions, boilerplate, or over-engineering. Write only what is necessary.
+3.  **Review and Prune**: After completing a task, **always** review the code to identify and remove bloat. Ask: "Can this be done with less code without sacrificing readability and reliability?"
