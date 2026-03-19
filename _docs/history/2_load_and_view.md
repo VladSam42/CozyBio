@@ -145,6 +145,70 @@ Wired neuroglancer into the Explorer tab to display OME-Zarr output from any com
 - Info bar shows axes, shape, dtype, and voxel sizes.
 - Works for 3D (ZYX) single volumes and 4D (TZYX) time series. Batch output shows an informative message.
 
+## Phase 2c — Node UX Overhaul
+
+Rethought how nodes are managed to create a professional, intuitive experience for non-technical biologists. Based on a comparative review of ComfyUI and n8n node management patterns.
+
+### Execution caching + status persistence (backend)
+
+- **`backend/src/backend/runner.py`** — Added execution caching. `_cache_key()` hashes `(type, params, upstream_cache_keys, cache_extra)` — ComfyUI's input-signature approach. Runner skip-if-cached logic: if key matches, `output_meta` exists, and output directory exists on disk, skip execution and reload `output_meta` into the `outputs` dict for downstream nodes. On execution, writes `status`, `cache_key`, `output_meta`, `error` back into the node JSON. Removed `status.json` — each node JSON is now the single source of truth. `_make_progress()` creates a progress callback injected into node functions, sending `node_progress` events. All events include `project_id` for frontend filtering.
+- **`nodes/base.py`** — Added `cache_extra(cls, *, project_root, **params) -> str | None` classmethod for external data fingerprinting (e.g. source files changed on disk). Default returns `None`.
+- **`nodes/loaders/load_image.py`** — Overrides `cache_extra` to fingerprint source files via stat calls (mtime + size). Calls `progress()` in `_load_time_series` and `_load_batch` for per-file progress. Added `"advanced": True` metadata to `data_handling`, `channel`, `limit_range`, `range_start`, `range_end` for UI grouping.
+- **`backend/src/backend/storage.py`** — Added `_normalize_node()` for backward compatibility: old node JSONs lacking new fields (`name`, `position`, `status`, `cache_key`, `output_meta`, `error`) gain defaults on read. Applied in `list_nodes` and `read_node`.
+
+### Node instance schema extension
+
+Extended the node instance JSON from `{id, type, params, inputs}` to include:
+- `name` — optional user-defined label (null = display type only)
+- `position` — canvas coordinates persisted on drag-end
+- `status` — `"idle" | "complete" | "error"`, written by runner
+- `cache_key` — hash for cache invalidation
+- `output_meta` — serializable return value so cached nodes provide outputs to downstream without re-executing
+- `error` — error message when `status === "error"`
+
+### Diagnostics system (backend + frontend)
+
+- **`backend/src/backend/main.py`** — `GET /nodes` now returns `{nodes, diagnostics}`. `_diagnose_nodes()` generates structured diagnostics with codes: `unknown_node_type`, `missing_required_param`, `missing_upstream`, `execution_error`. Messages use plain language for biologists. `_validate_graph()` gates execution — blocking errors return `{started: false, errors: [...]}` via HTTP before the background task starts. Concurrent run guard (`_running_projects` set, HTTP 409).
+- **`frontend/src/stores/diagnostics.ts`** (new, ~20 lines) — Zustand store holding a flat array of diagnostics. Components use inline selectors for filtering.
+
+### WebSocket execution streaming
+
+- **`backend/src/backend/main.py`** — Replaced echo-only WebSocket with broadcast mechanism (`_ws_clients` set, `_broadcast()`). Background execution uses `stdlib queue.Queue` (thread-safe) to bridge the worker thread and the async event loop. Events: `node_executing`, `node_progress`, `node_cached`, `node_executed`, `execution_error`, `execution_complete`.
+- **`frontend/src/hooks/use-backend.ts`** — `ws.onmessage` dispatches to `handleWsEvent`. `ws.onclose` resets `running: false` for error recovery.
+- **`frontend/src/stores/graph.ts`** — `handleWsEvent` processes all event types, updates `nodeStatuses` and `nodeProgress`. Filters events by `project_id` via `useProjectStore`. Triggers explorer auto-refresh when a viewed node completes. Fire-and-forget `runGraph` with validation error handling. Toast on execution complete.
+
+### Canvas UX fixes (frontend)
+
+- **`frontend/src/components/graph-view.tsx`** — Schema-driven handles: `<Handle type="target">` only rendered if node has connectable inputs (IMAGE/LABELS/TABLE), `<Handle type="source">` only if node has outputs. DataLoader shows no left handle. Two-line node display: custom name (bold) + type (muted), or just type if no name. Raw node IDs hidden from UI. Diagnostic-driven border styles (dashed red for unknown type, red for errors, amber for warnings). Progress display below status during execution. `onNodeDragStop` persists positions. `onConnect` updates backend inputs on edge creation. `onEdgesDelete` cleans up backend inputs. Visual distinction between "cached" (muted green) and "complete" (green).
+- **`frontend/src/components/node-config-panel.tsx`** — Editable "Name" field at top. Diagnostics banner below header with severity-colored messages. Unknown node types replace the form with an explanatory message. Basic/Advanced field sections (Advanced collapsed by default, driven by `"advanced": true` schema metadata). Raw IDs hidden from header.
+- **`frontend/src/components/workspace.tsx`** — `DiagnosticsBadge` in header: AlertTriangle icon with count, popover listing each diagnostic with click-to-select-node actions. Run button reflects validation state: shows warning icon + tooltip "Fix N issues before running" when blocking errors exist.
+- **`frontend/src/lib/api.ts`** — Extended `NodeInstance` interface with `name`, `position`, `status`, `cache_key`, `output_meta`, `error`. New `Diagnostic` interface. Updated `fetchNodes` and `runGraph` return types.
+- **`frontend/src/stores/graph.ts`** — `NodeStatus` type includes `"cached"`. `instanceToFlowNode` reads position and name. `buildEdges` generates edges from `inputs` references. Added `updateNodeName`, `updateNodePosition`, `updateNodeInputs` actions. `removeNode` also filters edges. Dirty propagation: `updateNodeParams` resets status to "idle".
+
+### Code review fixes
+
+Post-implementation review identified and fixed:
+- **Name-clearing bug** — `updateNodeName` now sends raw name string (not `name || null`), allowing users to clear custom names by emptying the field.
+- **WebSocket project_id filtering** — `handleWsEvent` checks `event.project_id` against `useProjectStore` to prevent cross-project state corruption.
+- **Execution-complete toast** — Restored `toast.success("Execution complete")` that was lost in the fire-and-forget refactor.
+- **Dead variable** — Removed unused `targetAndKey` destructuring in `onEdgesDelete`.
+- **Misplaced import** — Moved `import functools` from inside `_run_and_broadcast` to top-level imports in `main.py`.
+- **Dark mode prefixes** — Removed unused `dark:text-*` classes from diagnostics banners (light-only app).
+- **Diagnostic field mapping** — Cleaned `node_id` → `nodeId` mapping to strip the backend field, preventing duplicate keys.
+- **Redundant variable** — Replaced `t = len(files)` with already-computed `total` in `_load_time_series`.
+
+### Current state
+
+- Reopening a project shows completed nodes as green immediately — no re-execution needed.
+- Running a project skips cached nodes (cache key based on type + params + upstream keys + file fingerprints). Changed files trigger re-execution.
+- Real-time per-node progress displayed on canvas during execution (e.g. "Loading frame 5/35").
+- Unknown node types show dashed-border warning on canvas and explanatory message in config panel. No fuzzy matching — resolution is explicit.
+- Diagnostics badge in header with popover listing all issues. Clickable items select the problematic node.
+- Run button visually gated by blocking errors with "Fix N issues" tooltip.
+- Node positions persist across sessions. Custom names optionally override type label.
+- Edges render from persisted `inputs` references. Edge creation/deletion syncs to backend.
+- Basic/Advanced config sections reduce visual noise for non-technical users.
+
 ## Known limitations / next steps
 
 ### Explorer controls
@@ -157,16 +221,9 @@ The shadcn `resizable.tsx` component was generated for `react-resizable-panels` 
 
 ## Future phases plan
 
-### Phase 2 — Process your data (Node system + Segmentation)
-- Node definition API (`INPUT_TYPES`, `RETURN_TYPES`, `FUNCTION`, `CATEGORY`, `RESOURCES`)
-- Node registry (discover + register built-in node classes)
-- Node instance CRUD (`POST/GET/PUT/DELETE /api/projects/{id}/nodes/{node_id}`)
-- Graph resolver (read all node JSON files, follow `inputs` references, topological sort, cycle detection, validation)
-- Runner — sequential execution first, then task-based parallel. Cache signatures in `status.json` for incremental re-execution. WebSocket progress events (`node_executing`, `node_executed`, `execution_complete`).
-- `LoadVolume` node definition (wraps `convert_to_zarr` from Phase 1)
+### Phase 2 — Process your data (Segmentation)
 - `CellposeSegment3D` node definition (runs Cellpose, outputs label mask as OME-Zarr)
 - Segmentation overlay in neuroglancer (label layer with segment coloring)
-- Frontend: step list + Run button in Explorer sidebar
 
 ### Phase 3 — Measure and export (complete MVP User Stories 1 & 2)
 - `MeasureIntensity` node (scikit-image `regionprops` over label mask + second channel → CSV)

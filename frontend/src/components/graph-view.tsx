@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ReactFlow,
   Background,
@@ -8,16 +8,20 @@ import {
   Position,
   type NodeProps,
   type Node,
+  type Edge,
+  type Connection,
   type OnNodesChange,
   type ReactFlowInstance,
   applyNodeChanges,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import {
+  AlertTriangle,
   CheckCircle2,
   CircleDot,
   Eye,
   Loader2,
+  Play,
   Plus,
   Trash2,
   Upload,
@@ -49,11 +53,16 @@ import {
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
 import { useExplorerStore } from "@/stores/explorer"
+import { useDiagnosticsStore } from "@/stores/diagnostics"
+
+const CONNECTABLE_TYPES = new Set(["IMAGE", "LABELS", "TABLE"])
 
 function StatusBadge({ status }: { status?: NodeStatus }) {
   switch (status) {
     case "complete":
       return <CheckCircle2 className="size-3.5 text-emerald-500" />
+    case "cached":
+      return <CheckCircle2 className="size-3.5 text-emerald-500/50" />
     case "error":
       return <XCircle className="size-3.5 text-red-500" />
     case "running":
@@ -65,41 +74,96 @@ function StatusBadge({ status }: { status?: NodeStatus }) {
 
 function CozyNodeComponent({ data, id }: NodeProps<Node>) {
   const status = useGraphStore((s) => s.nodeStatuses[id])
+  const progress = useGraphStore((s) => s.nodeProgress[id])
   const isSelected = useGraphStore((s) => s.selectedNodeId === id)
   const schema = useGraphStore((s) => s.nodeSchemas[data.nodeType as string])
   const projectId = useProjectStore((s) => s.currentProject?.id)
   const removeNode = useGraphStore((s) => s.removeNode)
+  const rerunNode = useGraphStore((s) => s.rerunNode)
+  const running = useGraphStore((s) => s.running)
+  const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
   const loadNodeOutput = useExplorerStore((s) => s.loadNodeOutput)
   const setActiveTab = useExplorerStore((s) => s.setActiveTab)
+  const allDiags = useDiagnosticsStore((s) => s.items)
+  const diags = useMemo(
+    () => allDiags.filter((d) => d.nodeId === id),
+    [allDiags, id],
+  )
   const [confirmingDelete, setConfirmingDelete] = useState(false)
 
+  const hasError = diags.some((d) => d.severity === "error")
+  const hasWarning = diags.some((d) => d.severity === "warning")
+  const isUnknown = diags.some((d) => d.code === "unknown_node_type")
+
   const isViewable =
-    status === "complete" &&
+    (status === "complete" || status === "cached") &&
     schema?.outputs.some((t: string) => t === "IMAGE" || t === "LABELS")
+
+  const hasConnectableInputs =
+    schema &&
+    Object.values(schema.inputs.required ?? {}).some(
+      ([typeName]: [string, unknown]) => CONNECTABLE_TYPES.has(typeName),
+    )
+  const hasOutputs = schema && schema.outputs.length > 0
 
   const handleView = () => {
     if (projectId) {
+      setSelectedNode(id)
       loadNodeOutput(projectId, id)
       setActiveTab("explorer")
     }
   }
 
+  const borderClass = isUnknown
+    ? "border-dashed border-red-500/50"
+    : hasError
+      ? "border-red-500/50"
+      : hasWarning
+        ? "border-amber-500/50"
+        : ""
+
+  const name = data.name as string | null
+  const label = data.label as string
+
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
-          className={`min-w-[180px] rounded-lg border bg-card px-3 py-2.5 shadow-sm transition-shadow ${
+          className={`min-w-[180px] rounded-lg border bg-card px-3 py-2.5 shadow-sm transition-shadow ${borderClass} ${
             isSelected ? "ring-2 ring-primary" : ""
-          }`}
+          } ${isUnknown ? "opacity-60" : ""}`}
         >
-          <Handle type="target" position={Position.Left} className="size-2.5! border-2! bg-muted-foreground/30!" />
+          {hasConnectableInputs && (
+            <Handle
+              type="target"
+              position={Position.Left}
+              className="size-2.5! border-2! bg-muted-foreground/30!"
+            />
+          )}
           <div className="flex items-center gap-2">
-            <Upload className="size-3.5 text-muted-foreground" />
-            <span className="text-xs font-medium">{data.label as string}</span>
+            {isUnknown ? (
+              <AlertTriangle className="size-3.5 text-red-500" />
+            ) : (
+              <Upload className="size-3.5 text-muted-foreground" />
+            )}
+            <div className="flex flex-col">
+              <span className="text-xs font-medium">{name || label}</span>
+              {name && (
+                <span className="text-[10px] text-muted-foreground">
+                  {label}
+                </span>
+              )}
+            </div>
             <span className="ml-auto flex items-center gap-1">
+              {hasWarning && !hasError && (
+                <AlertTriangle className="size-3 text-amber-500" />
+              )}
               {isViewable && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); handleView() }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleView()
+                  }}
                   className="rounded p-0.5 text-muted-foreground transition-colors hover:text-primary"
                 >
                   <Eye className="size-3" />
@@ -108,21 +172,42 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
               <StatusBadge status={status} />
             </span>
           </div>
-          <div className="mt-1 text-[10px] text-muted-foreground">{data.nodeId as string}</div>
-          <Handle type="source" position={Position.Right} className="size-2.5! border-2! bg-muted-foreground/30!" />
+          {status === "running" && progress && (
+            <div className="mt-1 text-[10px] text-blue-500">
+              {progress.message ||
+                `${progress.step}/${progress.total}`}
+            </div>
+          )}
+          {hasOutputs && (
+            <Handle
+              type="source"
+              position={Position.Right}
+              className="size-2.5! border-2! bg-muted-foreground/30!"
+            />
+          )}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         {isViewable && (
-          <>
-            <ContextMenuItem onClick={handleView}>
-              <Eye className="size-3.5" />
-              View output
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-          </>
+          <ContextMenuItem onClick={handleView}>
+            <Eye className="size-3.5" />
+            View output
+          </ContextMenuItem>
         )}
-        <ContextMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)}>
+        {!isUnknown && (
+          <ContextMenuItem
+            disabled={running}
+            onClick={() => { if (projectId) rerunNode(projectId, id) }}
+          >
+            <Play className="size-3.5" />
+            Rerun this node
+          </ContextMenuItem>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          variant="destructive"
+          onClick={() => setConfirmingDelete(true)}
+        >
           <Trash2 className="size-3.5" />
           Delete
         </ContextMenuItem>
@@ -139,7 +224,9 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              onClick={() => { if (projectId) removeNode(projectId, id) }}
+              onClick={() => {
+                if (projectId) removeNode(projectId, id)
+              }}
             >
               Delete
             </AlertDialogAction>
@@ -159,7 +246,7 @@ function AddNodeMenu() {
   const [open, setOpen] = useState(false)
 
   const grouped = Object.values(schemas).reduce<
-    Record<string, typeof schemas[string][]>
+    Record<string, (typeof schemas)[string][]>
   >((acc, s) => {
     const cat = s.category || "other"
     ;(acc[cat] ??= []).push(s)
@@ -209,10 +296,14 @@ export function GraphView() {
   const nodes = useGraphStore((s) => s.nodes)
   const edges = useGraphStore((s) => s.edges)
   const setNodes = useGraphStore((s) => s.setNodes)
+  const setEdges = useGraphStore((s) => s.setEdges)
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
   const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
   const fetchNodeTypes = useGraphStore((s) => s.fetchNodeTypes)
   const fetchGraphNodes = useGraphStore((s) => s.fetchNodes)
+  const updateNodePosition = useGraphStore((s) => s.updateNodePosition)
+  const updateNodeInputs = useGraphStore((s) => s.updateNodeInputs)
+  const nodeInstances = useGraphStore((s) => s.nodeInstances)
   const projectId = useProjectStore((s) => s.currentProject?.id)
   const rfInstance = useRef<ReactFlowInstance | null>(null)
 
@@ -226,7 +317,7 @@ export function GraphView() {
 
   useEffect(() => {
     if (selectedNodeId && rfInstance.current) {
-      const rf = rfInstance.current;
+      const rf = rfInstance.current
       requestAnimationFrame(() => {
         rf.fitView({
           nodes: [{ id: selectedNodeId }],
@@ -252,6 +343,71 @@ export function GraphView() {
     [setSelectedNode],
   )
 
+  const onNodeDragStop = useCallback(
+    (_: React.MouseEvent, node: Node) => {
+      if (projectId) {
+        updateNodePosition(projectId, node.id, node.position)
+      }
+    },
+    [projectId, updateNodePosition],
+  )
+
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      if (!projectId || !connection.source || !connection.target) return
+      const targetInst = nodeInstances[connection.target]
+      if (!targetInst) return
+
+      const schema = useGraphStore.getState().nodeSchemas[targetInst.type]
+      if (!schema) return
+
+      const allInputs = { ...schema.inputs.required, ...schema.inputs.optional }
+      const connectableKey = Object.entries(allInputs).find(
+        ([, [typeName]]) => CONNECTABLE_TYPES.has(typeName as string),
+      )?.[0]
+      if (!connectableKey) return
+
+      const newInputs = {
+        ...targetInst.inputs,
+        [connectableKey]: { node: connection.source, output: 0 },
+      }
+
+      updateNodeInputs(projectId, connection.target, newInputs)
+
+      const newEdge: Edge = {
+        id: `${connection.source}->${connection.target}:${connectableKey}`,
+        source: connection.source,
+        target: connection.target,
+        type: "smoothstep",
+      }
+      setEdges([...edges, newEdge])
+    },
+    [projectId, nodeInstances, edges, setEdges, updateNodeInputs],
+  )
+
+  const onEdgesDelete = useCallback(
+    (deletedEdges: Edge[]) => {
+      if (!projectId) return
+      for (const edge of deletedEdges) {
+        const parts = edge.id.split("->")
+        if (parts.length !== 2) continue
+        const colonIdx = parts[1].indexOf(":")
+        if (colonIdx < 0) continue
+        const targetId = parts[1].substring(0, colonIdx)
+        const inputKey = parts[1].substring(colonIdx + 1)
+        if (!targetId || !inputKey) continue
+
+        const inst = nodeInstances[targetId]
+        if (!inst) continue
+
+        const newInputs = { ...inst.inputs }
+        delete newInputs[inputKey]
+        updateNodeInputs(projectId, targetId, newInputs)
+      }
+    },
+    [projectId, nodeInstances, updateNodeInputs],
+  )
+
   return (
     <div className="relative min-h-0 flex-1">
       <ReactFlow
@@ -261,7 +417,12 @@ export function GraphView() {
         onNodesChange={onNodesChange}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
-        onInit={(instance) => { rfInstance.current = instance }}
+        onNodeDragStop={onNodeDragStop}
+        onConnect={onConnect}
+        onEdgesDelete={onEdgesDelete}
+        onInit={(instance) => {
+          rfInstance.current = instance
+        }}
         fitView
         proOptions={{ hideAttribution: true }}
         className="bg-primary/5"

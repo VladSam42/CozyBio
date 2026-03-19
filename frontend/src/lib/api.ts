@@ -84,11 +84,25 @@ export interface NodeInstance {
   type: string
   params: Record<string, unknown>
   inputs: Record<string, unknown>
+  name?: string | null
+  position?: { x: number; y: number } | null
+  status?: string
+  cache_key?: string | null
+  output_meta?: Record<string, unknown> | null
+  error?: string | null
+}
+
+export interface Diagnostic {
+  id: string
+  node_id: string
+  severity: "error" | "warning" | "info"
+  code: string
+  message: string
 }
 
 export async function fetchNodes(
   projectId: string,
-): Promise<NodeInstance[]> {
+): Promise<{ nodes: NodeInstance[]; diagnostics: Diagnostic[] }> {
   const res = await fetch(`/api/projects/${projectId}/nodes`)
   if (!res.ok) throw new Error("Failed to fetch nodes")
   return res.json()
@@ -113,7 +127,12 @@ export async function createNode(
 export async function updateNode(
   projectId: string,
   nodeId: string,
-  data: { params?: Record<string, unknown>; inputs?: Record<string, unknown> },
+  data: {
+    params?: Record<string, unknown>
+    inputs?: Record<string, unknown>
+    name?: string | null
+    position?: { x: number; y: number }
+  },
 ): Promise<NodeInstance> {
   const res = await fetch(`/api/projects/${projectId}/nodes/${nodeId}`, {
     method: "PUT",
@@ -145,8 +164,8 @@ export async function deleteNode(
 // ---------------------------------------------------------------------------
 
 export interface RunResult {
-  statuses: Record<string, { status: string; error?: string }>
-  events: Array<Record<string, unknown>>
+  started: boolean
+  errors?: Diagnostic[]
 }
 
 export async function runGraph(projectId: string): Promise<RunResult> {

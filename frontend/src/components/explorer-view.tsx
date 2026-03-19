@@ -59,38 +59,40 @@ export function ExplorerView() {
   const error = useExplorerStore((s) => s.error)
   const loadNodeOutput = useExplorerStore((s) => s.loadNodeOutput)
 
-  // Outer wrapper stays absolute; inner div is what neuroglancer receives.
   // Neuroglancer sets container.style.position = "relative" which would
   // break absolute positioning. Using a nested div avoids the conflict.
   const outerRef = useRef<HTMLDivElement>(null)
-  const viewerInitialized = useRef(false)
 
+  // Auto-load output when the selected node changes and is viewable
   useEffect(() => {
     if (activeTab !== "explorer") return
     if (!selectedNodeId || !projectId) return
     if (!isNodeViewable(selectedNodeId, nodeInstances, nodeSchemas)) return
-    if (nodeStatuses[selectedNodeId] !== "complete") return
+    const status = nodeStatuses[selectedNodeId]
+    if (status !== "complete" && status !== "cached") return
     if (selectedNodeId === viewingNodeId) return
     loadNodeOutput(projectId, selectedNodeId)
   }, [activeTab, selectedNodeId, nodeStatuses, nodeInstances, nodeSchemas, projectId, viewingNodeId, loadNodeOutput])
 
+  // Single effect for neuroglancer lifecycle — tears down old viewer, creates new one
   useEffect(() => {
-    if (!outerRef.current || !viewingNodeId || !projectId) return
+    const container = outerRef.current
+    if (!container || !viewingNodeId || !projectId) return
     const info = useExplorerStore.getState().outputInfo
-    if (!info || viewerInitialized.current) return
-    viewerInitialized.current = true
+    if (!info) return
 
     const zarrUrl = `${window.location.origin}/api/zarr/${projectId}/${viewingNodeId}/data.zarr`
 
-    // Create a dedicated inner div for neuroglancer (it will set position:relative on it)
     const ngContainer = document.createElement("div")
     ngContainer.style.width = "100%"
     ngContainer.style.height = "100%"
-    outerRef.current.appendChild(ngContainer)
+    container.appendChild(ngContainer)
 
+    let cancelled = false
     import("neuroglancer/unstable/ui/minimal_viewer.js").then(({ makeMinimalViewer }) => {
       import("neuroglancer/unstable/ui/default_input_event_bindings.js").then(({ setDefaultInputEventBindings }) => {
         import("neuroglancer").then(() => {
+          if (cancelled) return
           const viewer = makeMinimalViewer({ target: ngContainer })
           setDefaultInputEventBindings(viewer.inputEventBindings)
           viewer.state.restoreState({
@@ -106,11 +108,14 @@ export function ExplorerView() {
         })
       })
     })
-  }, [viewingNodeId, projectId])
 
-  useEffect(() => {
-    viewerInitialized.current = false
-  }, [viewingNodeId])
+    return () => {
+      cancelled = true
+      while (container.firstChild) {
+        container.removeChild(container.firstChild)
+      }
+    }
+  }, [viewingNodeId, projectId])
 
   const isActive = !!(outputInfo && viewingNodeId)
   let emptyMessage: string | null = null

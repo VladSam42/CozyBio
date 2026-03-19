@@ -71,6 +71,20 @@ def _extract_channel_and_axes(
 
 
 class DataLoader(CozyNode):
+    @classmethod
+    def cache_extra(cls, *, project_root: Path, source: str = "", **_: Any) -> str:
+        src = Path(source) if Path(source).is_absolute() else project_root / source
+        if src.is_file():
+            st = src.stat()
+            return f"{st.st_mtime_ns}:{st.st_size}"
+        if src.is_dir():
+            entries = sorted(
+                f for f in src.iterdir()
+                if f.is_file() and f.suffix.lower() in SUPPORTED_EXTENSIONS
+            )
+            return ":".join(f"{f.name}:{f.stat().st_mtime_ns}" for f in entries[:100])
+        return ""
+
     INPUT_TYPES = {
         "required": {
             "source": ("PATH", {
@@ -89,6 +103,7 @@ class DataLoader(CozyNode):
                     "copy": "Copy into project folder",
                 },
                 "default": "reference",
+                "advanced": True,
             }),
             "mode": ("ENUM", {
                 "label": "Loading Mode",
@@ -106,23 +121,27 @@ class DataLoader(CozyNode):
                 "label": "Channel",
                 "description": "Select a specific channel (0-indexed). Leave empty to use all channels.",
                 "placeholder": "All channels",
+                "advanced": True,
             }),
             "limit_range": ("BOOL", {
                 "label": "Limit file range",
                 "description": "Only load a subset of files.",
                 "default": False,
                 "visible_when": {"mode": ["time_series", "batch"]},
+                "advanced": True,
             }),
             "range_start": ("INT", {
                 "label": "Start index",
                 "default": 0,
                 "visible_when": {"limit_range": True},
+                "advanced": True,
             }),
             "range_end": ("INT", {
                 "label": "End index",
                 "description": "Exclusive. Leave empty to load until the last file.",
                 "placeholder": "Last",
                 "visible_when": {"limit_range": True},
+                "advanced": True,
             }),
         },
     }
@@ -137,6 +156,7 @@ class DataLoader(CozyNode):
         *,
         project_root: Path,
         node_id: str,
+        progress: Any = None,
         data_handling: str = "reference",
         mode: str = "auto",
         channel: int | None = None,
@@ -168,9 +188,9 @@ class DataLoader(CozyNode):
         if resolved_mode == "single":
             return self._load_single(files[0], out_dir, channel)
         elif resolved_mode == "time_series":
-            return self._load_time_series(files, out_dir, channel)
+            return self._load_time_series(files, out_dir, channel, progress=progress)
         elif resolved_mode == "batch":
-            return self._load_batch(files, out_dir, channel)
+            return self._load_batch(files, out_dir, channel, progress=progress)
         else:
             raise ValueError(f"Unknown mode: {mode}")
 
@@ -219,16 +239,20 @@ class DataLoader(CozyNode):
 
     def _load_time_series(
         self, files: list[Path], out_dir: Path, channel: int | None,
+        *, progress: Any = None,
     ) -> tuple[dict[str, Any]]:
         from backend.volume import write_ome_zarr
+
+        total = len(files)
+        if progress:
+            progress(step=1, total=total, message=f"Loading {files[0].name}")
 
         first_data, scales = _read_single(files[0])
         first_data, axes, scale_vals = _extract_channel_and_axes(
             first_data, scales, channel,
         )
 
-        t = len(files)
-        full_shape = (t, *first_data.shape)
+        full_shape = (total, *first_data.shape)
         t_axes = ["t", *axes]
         t_scales = [1.0, *scale_vals]
 
@@ -237,6 +261,8 @@ class DataLoader(CozyNode):
         handle.array[0] = first_data
 
         for i, f in enumerate(files[1:], start=1):
+            if progress:
+                progress(step=i + 1, total=total, message=f"Loading {f.name}")
             frame, _ = _read_single(f)
             frame, _, _ = _extract_channel_and_axes(frame, scales, channel)
             handle.array[i] = frame
@@ -250,14 +276,18 @@ class DataLoader(CozyNode):
 
     def _load_batch(
         self, files: list[Path], out_dir: Path, channel: int | None,
+        *, progress: Any = None,
     ) -> tuple[dict[str, Any]]:
         from backend.volume import write_ome_zarr
 
         batch_dir = out_dir / "batch"
         batch_dir.mkdir(parents=True, exist_ok=True)
 
+        total = len(files)
         items: list[dict[str, Any]] = []
-        for f in files:
+        for i, f in enumerate(files):
+            if progress:
+                progress(step=i + 1, total=total, message=f"Loading {f.name}")
             data, scales = _read_single(f)
             data, axes, scale_vals = _extract_channel_and_axes(data, scales, channel)
 

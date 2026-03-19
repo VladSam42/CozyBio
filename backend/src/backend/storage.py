@@ -173,6 +173,23 @@ def delete_project(project_id: str) -> None:
 # Node instance CRUD
 # ---------------------------------------------------------------------------
 
+_NODE_DEFAULTS: dict[str, Any] = {
+    "name": None,
+    "position": None,
+    "status": "idle",
+    "cache_key": None,
+    "output_meta": None,
+    "error": None,
+}
+
+
+def _normalize_node(data: dict[str, Any]) -> dict[str, Any]:
+    """Ensure all expected fields exist (backward compat for old JSONs)."""
+    for key, default in _NODE_DEFAULTS.items():
+        data.setdefault(key, default)
+    return data
+
+
 def list_nodes(project_id: str) -> list[dict[str, Any]]:
     """Read all node instance JSON files from the project's nodes/ directory."""
     nodes_dir = resolve_path(project_id, "nodes")
@@ -181,12 +198,12 @@ def list_nodes(project_id: str) -> list[dict[str, Any]]:
     result = []
     for p in sorted(nodes_dir.iterdir()):
         if p.suffix == ".json" and not p.name.startswith("."):
-            result.append(json.loads(p.read_text()))
+            result.append(_normalize_node(json.loads(p.read_text())))
     return result
 
 
 def read_node(project_id: str, node_id: str) -> dict[str, Any]:
-    return read_json(project_id, f"nodes/{node_id}.json")
+    return _normalize_node(read_json(project_id, f"nodes/{node_id}.json"))
 
 
 def write_node(project_id: str, node_id: str, data: dict[str, Any]) -> None:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import os
+import queue as stdlib_queue
 import re
 import subprocess
 import sys
@@ -136,11 +138,81 @@ class CreateNodeRequest(BaseModel):
     type: str
     params: dict[str, Any] = {}
     inputs: dict[str, Any] = {}
+    name: str | None = None
+    position: dict[str, float] | None = None
 
 
 class UpdateNodeRequest(BaseModel):
     params: dict[str, Any] | None = None
     inputs: dict[str, Any] | None = None
+    name: str | None = None
+    position: dict[str, float] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+
+def _diagnose_nodes(nodes: list[dict], reg: Any) -> list[dict]:
+    """Generate diagnostics for all nodes. Pure function, reusable."""
+    node_ids = {n["id"] for n in nodes}
+    diagnostics: list[dict] = []
+    for n in nodes:
+        nid = n["id"]
+        ntype = n["type"]
+
+        if ntype not in reg:
+            diagnostics.append({
+                "id": f"{nid}:unknown_type",
+                "node_id": nid,
+                "severity": "error",
+                "code": "unknown_node_type",
+                "message": f"The step type '{ntype}' is not available. You can delete this step or check if a plugin needs to be installed.",
+            })
+            continue
+
+        schema = reg.get(ntype).get_schema()
+        for key in schema["inputs"].get("required", {}):
+            if key not in n.get("params", {}) and key not in n.get("inputs", {}):
+                diagnostics.append({
+                    "id": f"{nid}:missing_{key}",
+                    "node_id": nid,
+                    "severity": "warning",
+                    "code": "missing_required_param",
+                    "message": f"Required input '{key}' is not configured.",
+                })
+
+        for key, val in n.get("inputs", {}).items():
+            if isinstance(val, dict) and "node" in val:
+                ref = val["node"]
+                if ref not in node_ids:
+                    diagnostics.append({
+                        "id": f"{nid}:missing_upstream_{key}",
+                        "node_id": nid,
+                        "severity": "error",
+                        "code": "missing_upstream",
+                        "message": f"This step expects data from another step ('{ref}') that no longer exists.",
+                    })
+
+        if n.get("status") == "error" and n.get("error"):
+            diagnostics.append({
+                "id": f"{nid}:exec_error",
+                "node_id": nid,
+                "severity": "error",
+                "code": "execution_error",
+                "message": n["error"],
+            })
+
+    return diagnostics
+
+
+def _validate_graph(project_id: str) -> list[dict]:
+    """Return blocking errors that prevent execution. Empty list = OK to run."""
+    nodes = storage.list_nodes(project_id)
+    reg = _get_registry()
+    diagnostics = _diagnose_nodes(nodes, reg)
+    return [d for d in diagnostics
+            if d["severity"] == "error" and d["code"] != "execution_error"]
 
 
 @app.get("/api/projects/{project_id}/nodes")
@@ -149,7 +221,10 @@ async def list_nodes(project_id: str):
         storage.get_project(project_id)
     except FileNotFoundError:
         raise HTTPException(404, f"Project '{project_id}' not found")
-    return storage.list_nodes(project_id)
+    nodes = storage.list_nodes(project_id)
+    reg = _get_registry()
+    diagnostics = _diagnose_nodes(nodes, reg)
+    return {"nodes": nodes, "diagnostics": diagnostics}
 
 
 @app.post("/api/projects/{project_id}/nodes")
@@ -167,7 +242,11 @@ async def create_node(project_id: str, req: CreateNodeRequest):
     if node_path.exists():
         raise HTTPException(409, f"Node '{req.id}' already exists")
 
-    data = {"id": req.id, "type": req.type, "params": req.params, "inputs": req.inputs}
+    data = {
+        "id": req.id, "type": req.type, "params": req.params, "inputs": req.inputs,
+        "name": req.name, "position": req.position,
+        "status": "idle", "cache_key": None, "output_meta": None, "error": None,
+    }
     storage.write_node(project_id, req.id, data)
     return data
 
@@ -189,8 +268,20 @@ async def update_node(project_id: str, node_id: str, req: UpdateNodeRequest):
 
     if req.params is not None:
         existing["params"] = req.params
+        existing["status"] = "idle"
+        existing["cache_key"] = None
+        existing["output_meta"] = None
+        existing["error"] = None
     if req.inputs is not None:
         existing["inputs"] = req.inputs
+        existing["status"] = "idle"
+        existing["cache_key"] = None
+        existing["output_meta"] = None
+        existing["error"] = None
+    if req.name is not None:
+        existing["name"] = req.name or None
+    if req.position is not None:
+        existing["position"] = req.position
     storage.write_node(project_id, node_id, existing)
     return existing
 
@@ -208,6 +299,9 @@ async def delete_node(project_id: str, node_id: str):
 # Execution
 # ---------------------------------------------------------------------------
 
+_running_projects: set[str] = set()
+
+
 @app.post("/api/projects/{project_id}/run")
 async def run_project(project_id: str):
     try:
@@ -215,15 +309,51 @@ async def run_project(project_id: str):
     except FileNotFoundError:
         raise HTTPException(404, f"Project '{project_id}' not found")
 
-    reg = _get_registry()
-    events: list[dict] = []
+    if project_id in _running_projects:
+        raise HTTPException(409, "Execution already in progress")
+
+    errors = _validate_graph(project_id)
+    if errors:
+        return {"started": False, "errors": errors}
+
+    _running_projects.add(project_id)
+    q: stdlib_queue.Queue = stdlib_queue.Queue()
+    asyncio.create_task(_run_and_broadcast(project_id, q))
+    return {"started": True}
+
+
+async def _run_and_broadcast(project_id: str, q: stdlib_queue.Queue) -> None:
     try:
-        statuses = await asyncio.to_thread(
-            run_graph, project_id, reg, send_event=events.append,
+        reg = _get_registry()
+
+        def send_event(evt: dict) -> None:
+            q.put_nowait(evt)
+
+        loop = asyncio.get_event_loop()
+        task = loop.run_in_executor(
+            None, functools.partial(run_graph, project_id, reg, send_event=send_event),
         )
+
+        while True:
+            try:
+                evt = await asyncio.to_thread(q.get, timeout=0.2)
+                await _broadcast(evt)
+            except stdlib_queue.Empty:
+                if task.done():
+                    break
+
+        task.result()
     except Exception as e:
-        raise HTTPException(500, str(e))
-    return {"statuses": statuses, "events": events}
+        logger.exception("Execution failed for project %s", project_id)
+        await _broadcast({
+            "type": "execution_error",
+            "project_id": project_id,
+            "node_id": None,
+            "error": str(e),
+        })
+    finally:
+        _running_projects.discard(project_id)
+        await _broadcast({"type": "execution_complete", "project_id": project_id})
 
 
 # ---------------------------------------------------------------------------
@@ -396,12 +526,26 @@ async def serve_zarr(project_id: str, path: str):
 # WebSocket
 # ---------------------------------------------------------------------------
 
+_ws_clients: set[WebSocket] = set()
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
+    _ws_clients.add(ws)
     try:
         while True:
-            data = await ws.receive_json()
-            await ws.send_json({"echo": data})
+            await ws.receive_text()
     except WebSocketDisconnect:
-        pass
+        _ws_clients.discard(ws)
+
+
+async def _broadcast(event: dict) -> None:
+    dead: list[WebSocket] = []
+    for ws in _ws_clients:
+        try:
+            await ws.send_json(event)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _ws_clients.discard(ws)

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react"
 import { fetchHealth } from "@/lib/api"
 import { useConnectionStore } from "@/stores/connection"
+import { useGraphStore } from "@/stores/graph"
 
 const HEALTH_INTERVAL = 5_000
 const WS_RECONNECT_BASE = 1_000
@@ -40,9 +41,24 @@ export function useBackend() {
         setWsOk(true)
         delayRef.current = WS_RECONNECT_BASE
       }
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data)
+          useGraphStore.getState().handleWsEvent(data)
+        } catch {
+          // Ignore malformed messages
+        }
+      }
       ws.onclose = () => {
         setWsOk(false)
         wsRef.current = null
+
+        // Reset running state on disconnect to prevent stuck UI
+        const { running } = useGraphStore.getState()
+        if (running) {
+          useGraphStore.setState({ running: false, nodeProgress: {} })
+        }
+
         if (!alive) return
         timer = setTimeout(connect, delayRef.current)
         delayRef.current = Math.min(delayRef.current * 2, WS_RECONNECT_MAX)

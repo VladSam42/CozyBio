@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react"
 import { useParams, useNavigate } from "react-router"
-import { Dna, FolderOpen, Home, Loader2, PanelRight, Play } from "lucide-react"
+import {
+  AlertTriangle,
+  Dna,
+  FolderOpen,
+  Home,
+  Loader2,
+  PanelRight,
+  Play,
+} from "lucide-react"
 import { toast } from "sonner"
 import {
   Group as PanelGroup,
@@ -15,12 +23,18 @@ import { useConnectionStore } from "@/stores/connection"
 import { useProjectStore } from "@/stores/project"
 import { useGraphStore } from "@/stores/graph"
 import { useExplorerStore } from "@/stores/explorer"
+import { useDiagnosticsStore } from "@/stores/diagnostics"
 import { fetchProject, openProjectFolder } from "@/lib/api"
 import { ExplorerView } from "@/components/explorer-view"
 import { GraphView } from "@/components/graph-view"
 import { ChatPanel } from "@/components/chat-panel"
 import { NodeConfigPanel } from "@/components/node-config-panel"
 import { Button } from "@/components/ui/button"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import {
   Tooltip,
   TooltipContent,
@@ -41,6 +55,61 @@ function ConnectionDot() {
   )
 }
 
+function DiagnosticsBadge() {
+  const items = useDiagnosticsStore((s) => s.items)
+  const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
+  const setActiveTab = useExplorerStore((s) => s.setActiveTab)
+
+  const errorCount = items.filter((d) => d.severity === "error").length
+  const warningCount = items.filter((d) => d.severity === "warning").length
+  const total = errorCount + warningCount
+
+  if (total === 0) return null
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="relative gap-1.5 text-amber-600 dark:text-amber-400"
+        >
+          <AlertTriangle className="size-3.5" />
+          <span className="text-xs">{total}</span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-0">
+        <div className="border-b px-3 py-2 text-xs font-medium">
+          {errorCount > 0 && `${errorCount} error${errorCount !== 1 ? "s" : ""}`}
+          {errorCount > 0 && warningCount > 0 && ", "}
+          {warningCount > 0 && `${warningCount} warning${warningCount !== 1 ? "s" : ""}`}
+        </div>
+        <div className="max-h-60 overflow-y-auto">
+          {items.map((d) => (
+            <button
+              key={d.id}
+              className="flex w-full items-start gap-2 px-3 py-2 text-left text-xs hover:bg-muted"
+              onClick={() => {
+                setSelectedNode(d.nodeId)
+                setActiveTab("canvas")
+              }}
+            >
+              <AlertTriangle
+                className={`mt-0.5 size-3 shrink-0 ${
+                  d.severity === "error"
+                    ? "text-red-500"
+                    : "text-amber-500"
+                }`}
+              />
+              <span className="text-muted-foreground">{d.message}</span>
+            </button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function Workspace() {
   useBackend()
   const { id } = useParams<{ id: string }>()
@@ -54,6 +123,13 @@ export function Workspace() {
   const running = useGraphStore((s) => s.running)
   const runGraph = useGraphStore((s) => s.runGraph)
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
+
+  const blockingErrors = useDiagnosticsStore(
+    (s) =>
+      s.items.filter(
+        (d) => d.severity === "error" && d.code !== "execution_error",
+      ).length,
+  )
 
   const chatRef = usePanelRef()
   const [chatOpen, setChatOpen] = useState(() => {
@@ -95,7 +171,6 @@ export function Workspace() {
     if (!id) return
     try {
       await runGraph(id)
-      toast.success("Execution complete")
     } catch (e) {
       toast.error("Execution failed", {
         description: e instanceof Error ? e.message : "Unknown error",
@@ -146,19 +221,32 @@ export function Workspace() {
         </span>
 
         <div className="flex items-center gap-3">
-          <Button
-            size="sm"
-            className="gap-1.5"
-            disabled={running}
-            onClick={handleRun}
-          >
-            {running ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Play className="size-3.5" />
+          <DiagnosticsBadge />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="sm"
+                className={`gap-1.5 ${blockingErrors > 0 ? "opacity-60" : ""}`}
+                disabled={running}
+                onClick={handleRun}
+              >
+                {running ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : blockingErrors > 0 ? (
+                  <AlertTriangle className="size-3.5" />
+                ) : (
+                  <Play className="size-3.5" />
+                )}
+                Run
+              </Button>
+            </TooltipTrigger>
+            {blockingErrors > 0 && (
+              <TooltipContent>
+                Fix {blockingErrors} issue{blockingErrors !== 1 ? "s" : ""}{" "}
+                before running
+              </TooltipContent>
             )}
-            Run
-          </Button>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
