@@ -1,10 +1,3 @@
-nodes:
-- why do i need to rerurn the node when i reopen the project? seems like the fact the the data has been processed haven't been saved.
-- my old projects have "imageLoader" node and there are no warnings or errors that the node is not found and no ability to match to existing nodes. In general, there might be other types of warnings and errors in the future. So we need a dedicated warning/errors window. For example, on the top bar, we show an icon saying N warnings/erros. Then the person clicks on that, and there's a list of items with ways to fix/resolve it. Especially dependencies. Imagine in the future some nodes depend on some AI models that haven't been downloaded yet.
-- need loading progress indication during exeucution of nodes.
-- need to have optional custom names for individual nodes (type data loader, name e.g. batch 1 or mask loader defined by the user)
-- unnecessary connectors. For example, the data loader node doesn't have an input connector. However, the draggable input input into the node is still visible and usable.
-
 neuroglancer ui:
 - neuroglancer views are too messy and complex
 - why are axis units hardcoded in volume.py?
@@ -12,4 +5,3 @@ neuroglancer ui:
 
 nice to haves:
 - stop execution button
-- 

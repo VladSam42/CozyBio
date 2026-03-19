@@ -495,6 +495,7 @@ export function NodeConfigPanel() {
             {/* Basic fields */}
             {schema &&
               (() => {
+                const CONNECTABLE = new Set(["IMAGE", "LABELS", "TABLE"])
                 const allInputs = {
                   ...schema.inputs.required,
                   ...schema.inputs.optional,
@@ -504,6 +505,7 @@ export function NodeConfigPanel() {
 
                 for (const [key, spec] of Object.entries(allInputs)) {
                   const [typeName, opts] = spec as [string, Record<string, unknown>]
+                  if (CONNECTABLE.has(typeName)) continue
                   if (opts?.advanced) {
                     advancedEntries.push([key, [typeName, opts]])
                   } else {
