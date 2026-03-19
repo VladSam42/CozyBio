@@ -1,9 +1,20 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
-import { Dna, FolderOpen, Plus } from "lucide-react"
+import { Dna, FolderOpen, Plus, Trash2 } from "lucide-react"
+import { toast } from "sonner"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { useBackend } from "@/hooks/use-backend"
 import { useConnectionStore } from "@/stores/connection"
-import { fetchProjects } from "@/lib/api"
+import { deleteProject, fetchProjects } from "@/lib/api"
 import type { Project } from "@/stores/project"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -15,6 +26,7 @@ export function StartScreen() {
   const navigate = useNavigate()
   const [projects, setProjects] = useState<Project[]>([])
   const [showWizard, setShowWizard] = useState(false)
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!httpOk) return
@@ -73,24 +85,70 @@ export function StartScreen() {
           <ScrollArea className="max-h-56">
             <div className="flex flex-col gap-1">
               {projects.map((p) => (
-                <button
+                <div
                   key={p.id}
-                  onClick={() => navigate(`/projects/${p.id}`)}
-                  className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted"
+                  className="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted"
                 >
-                  <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{p.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(p.created).toLocaleDateString()}
-                    </p>
-                  </div>
-                </button>
+                  <button
+                    className="flex min-w-0 flex-1 items-center gap-3"
+                    onClick={() => navigate(`/projects/${p.id}`)}
+                  >
+                    <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">{p.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(p.created).toLocaleDateString()}
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-all hover:text-red-500 group-hover:opacity-100"
+                    onClick={() => setDeletingProjectId(p.id)}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </button>
+                </div>
               ))}
             </div>
           </ScrollArea>
         </div>
       )}
+
+      <AlertDialog
+        open={!!deletingProjectId}
+        onOpenChange={(open) => { if (!open) setDeletingProjectId(null) }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete project?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete &ldquo;{projects.find((p) => p.id === deletingProjectId)?.name}&rdquo; and all its data. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={async () => {
+                if (!deletingProjectId) return
+                const name = projects.find((p) => p.id === deletingProjectId)?.name
+                try {
+                  await deleteProject(deletingProjectId)
+                  setProjects((prev) => prev.filter((x) => x.id !== deletingProjectId))
+                  toast.success(`Deleted "${name}"`)
+                } catch (e) {
+                  toast.error("Failed to delete project", {
+                    description: e instanceof Error ? e.message : "Unknown error",
+                  })
+                }
+                setDeletingProjectId(null)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {!httpOk && (
         <p className="text-xs text-muted-foreground animate-pulse">

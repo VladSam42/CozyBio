@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { FolderOpen, Loader2, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -12,7 +22,6 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
 import { browseForPath, inspectPath, type InspectResult } from "@/lib/api"
@@ -119,6 +128,7 @@ export function NodeConfigPanel() {
   const [browsing, setBrowsing] = useState(false)
   const [inspectResult, setInspectResult] = useState<InspectResult | null>(null)
   const [dirty, setDirty] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const lastInspected = useRef<string | null>(null)
 
   useEffect(() => {
@@ -196,7 +206,7 @@ export function NodeConfigPanel() {
   }
 
   return (
-    <div className="absolute inset-x-0 bottom-0 z-20 flex max-h-[50vh] flex-col overflow-hidden border-t bg-background shadow-lg">
+    <div className="flex max-h-[50%] flex-col overflow-hidden border-t bg-background shadow-lg">
       <div className="flex h-9 shrink-0 items-center justify-between border-b bg-muted/50 px-3">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium">{instance.type}</span>
@@ -209,7 +219,7 @@ export function NodeConfigPanel() {
           <Button
             variant="ghost"
             size="icon-xs"
-            onClick={handleDelete}
+            onClick={() => setConfirmingDelete(true)}
             className="text-muted-foreground hover:text-red-500"
           >
             <Trash2 className="size-3.5" />
@@ -221,10 +231,26 @@ export function NodeConfigPanel() {
           >
             <X className="size-3.5" />
           </Button>
+          <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete node?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will remove the node and its configuration.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={handleDelete}>
+                  Delete
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       </div>
 
-      <ScrollArea className="flex-1 p-3">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <div className="flex flex-col gap-3">
           {Object.entries(allInputs).map(([key, spec]) => {
             const [typeName, opts] = spec as [string, Record<string, unknown>]
@@ -376,9 +402,9 @@ export function NodeConfigPanel() {
             )
           })}
         </div>
-      </ScrollArea>
+      </div>
 
-      <div className="flex items-center justify-end gap-2 border-t px-3 py-2">
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2">
         <Button size="sm" disabled={!dirty} onClick={handleSave}>
           Save
         </Button>

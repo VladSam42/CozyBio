@@ -109,20 +109,46 @@ Replaced the placeholder black-and-white styling with a professional light-mode 
 - **Node config panel scroll** — Changed `max-h-[50%]` to `max-h-[50vh]` with `overflow-hidden` so the `ScrollArea` scrolls correctly within viewport bounds.
 - **Subtle accents** — `bg-primary/5` tint on the React Flow canvas, `bg-muted/50` on the node config panel header bar.
 
+### Explorer UX fixes
+
+- **Renamed LoadImage → DataLoader** — class, registry mapping, tests, architecture docs, and history all updated. Frontend reads types dynamically so no frontend changes needed.
+- **Tab state to store** — moved workspace tab (`canvas`/`explorer`) from local state to `useExplorerStore` so graph-view can switch tabs programmatically.
+- **Eye icon on nodes** — completed viewable nodes (IMAGE/LABELS output) show a small `Eye` icon that loads output and switches to Explorer.
+- **Gated auto-load** — Explorer only loads output when the tab is active, not in the background.
+
+## Phase 2b — Explorer View: Data Visualization
+
+Wired neuroglancer into the Explorer tab to display OME-Zarr output from any completed node with IMAGE or LABELS output.
+
+### Backend
+
+- **`GET /api/projects/{id}/outputs/{node_id}`** — reads `.zattrs` and `.zarray` from a node's `data.zarr` output, returns axes, shape, dtype, and pixel_sizes. Handles batch output (422) and missing output (404). File I/O wrapped in `asyncio.to_thread`.
+- **`volume.py`** — added `"time": "second"` to `_AXIS_UNIT` so time-series OME-Zarr axes include the unit. Without this, neuroglancer computed NaN for field of view.
+
+### Frontend
+
+- **Viewer module** (`frontend/src/lib/viewer/`) — extensible abstraction layer. `ViewerHandle` interface with `setSource`, `setRenderingParams`, `setLayout`, `getAvailableLayouts`, `dispose`. Factory `createViewer(target, axes)` selects NeuroglancerViewer (Z present) or FlatViewer (no Z). Shared `initViewer()` for DRY neuroglancer setup. Debounced `restoreState` for slider interactions.
+- **Explorer store** (`frontend/src/stores/explorer.ts`) — manages `viewingNodeId`, `outputInfo`, contrast/opacity/layout, loading/error state, `activeTab`. Duplicate `loadNodeOutput` calls prevented by loading guard. `isNodeViewable` checks schema outputs for IMAGE/LABELS.
+- **Explorer view** (`frontend/src/components/explorer-view.tsx`) — neuroglancer embedded via nested container div (outer div has absolute sizing, inner div receives neuroglancer which sets `position: relative`). `viewerInitialized` ref guard prevents React Strict Mode double-initialization. Always-mounted canvas with overlay controls and info bar.
+
+### Key bugs resolved
+
+- **Neuroglancer NaN field of view** — time axis in OME-Zarr had no unit (`"type": "time"` without `"unit": "second"`), causing neuroglancer to produce NaN when mixing unitless time with meter-based spatial dimensions. Fixed in `volume.py`.
+- **Neuroglancer `position: relative` override** — `DisplayContext` sets `container.style.position = "relative"` on the target element, which broke our `absolute inset-0` container sizing. Fixed by passing a nested inner div to neuroglancer.
+- **React Strict Mode WebGL destruction** — effect cleanup disposed the neuroglancer viewer (destroying WebGL context), then the re-invoked effect got a dead canvas. Fixed with `viewerInitialized` guard and no cleanup return.
+- **`restoreState` spam** — multiple rapid calls cancelled chunk fetches before they could complete. Fixed by reducing dependencies and deduplicating calls.
+
 ### Current state
 
-- Create project (with optional custom location), add DataLoader node, browse for data via native OS picker, configure mode/channel/range, run graph → OME-Zarr output.
-- Supports Fluo-N3DH-CE as batch of 3D volumes, 3D+T time series, or batch of 3D+T.
-- Clean blue-themed UI with resizable chat panel, scrollable node config, and proper error feedback.
-- Explorer tab is a placeholder for Phase 2b neuroglancer integration.
+- Create project → add DataLoader node → configure source → Run → switch to Explorer → neuroglancer renders 4D (TZYX) cross-sections in 4-panel layout.
+- Eye icon on completed nodes jumps directly to Explorer.
+- Info bar shows axes, shape, dtype, and voxel sizes.
+- Works for 3D (ZYX) single volumes and 4D (TZYX) time series. Batch output shows an informative message.
 
 ## Known limitations / next steps
 
-### Time dimension handling
-The Fluo-N3DH-CE dataset is a time series (t000.tif, t001.tif, ...). Currently we load a single timepoint as a static 3D volume. To properly support this data:
-- For time series: load all timepoints into a single 4D (TZYX) OME-Zarr with a time axis, and use neuroglancer's time dimension slider.
-- For batch of independent samples: each file is a separate volume with instance browsing (prev/next).
-- The `convert_to_zarr` function needs to handle the T dimension from BioIO's 5D (TCZYX) output instead of always squeezing it away.
+### Explorer controls
+The custom contrast/opacity/layout overlay panel was removed during debugging and needs to be restored on top of the working neuroglancer canvas. The viewer abstraction layer (`viewer/` module) is in place but the explorer-view currently bypasses it for direct neuroglancer calls.
 
 ### shadcn resizable wrapper outdated
 The shadcn `resizable.tsx` component was generated for `react-resizable-panels` v2 API but v4 is installed. The workspace bypasses the wrapper and imports directly from `react-resizable-panels`. The shadcn wrapper should either be updated to match v4 or removed.

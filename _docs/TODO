@@ -1,9 +1,14 @@
+nodes:
 - why do i need to rerurn the node when i reopen the project?
-- my old projects have "imageLoader" node and there are no warnings or errors that the node is not found
+- my old projects have "imageLoader" node and there are no warnings or errors that the node is not found and no ability to match to existing nodes. also versioning would be useful
 - need loading progress
+- custom names for the node (type data loader, name e.g. batch 1 or mask loader defined by the user)
+
+ui:
 - node cofinguration doesn't scroll
 - canvas doesn't center on the node
+- project deletion button
+
+neuroglancer ui:
+- neuroglancer views are too messy and complex
 - why are axis units hardcoded in volume.py?
-- project deeltion button
-- fix github treating frontend as external reference
-- custom names for the node (type data loader, name e.g. batch 1 or mask loader defined by the user)

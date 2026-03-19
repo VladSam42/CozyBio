@@ -97,6 +97,15 @@ async def get_project(project_id: str):
         raise HTTPException(404, f"Project '{project_id}' not found")
 
 
+@app.delete("/api/projects/{project_id}")
+async def delete_project(project_id: str):
+    try:
+        storage.delete_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Project '{project_id}' not found")
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------------------
 # Open project folder in OS file manager
 # ---------------------------------------------------------------------------

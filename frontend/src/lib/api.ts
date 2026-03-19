@@ -43,6 +43,14 @@ export async function createProject(
 // Project actions
 // ---------------------------------------------------------------------------
 
+export async function deleteProject(projectId: string): Promise<void> {
+  const res = await fetch(`/api/projects/${projectId}`, { method: "DELETE" })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to delete project")
+  }
+}
+
 export async function openProjectFolder(projectId: string): Promise<void> {
   await fetch(`/api/projects/${projectId}/open-folder`, { method: "POST" })
 }

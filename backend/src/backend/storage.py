@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -155,6 +156,17 @@ def get_project(project_id: str) -> dict[str, Any]:
     meta["data_files"] = list_dir(project_id, "data")
     meta["outputs"] = list_dir(project_id, "outputs")
     return meta
+
+
+def delete_project(project_id: str) -> None:
+    """Remove a project from the registry and delete its directory."""
+    root = _project_root(project_id)
+    if not root.exists():
+        raise FileNotFoundError(f"Project not found: {project_id}")
+    shutil.rmtree(root)
+    registry = _load_registry()
+    registry.pop(project_id, None)
+    _save_registry(registry)
 
 
 # ---------------------------------------------------------------------------

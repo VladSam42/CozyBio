@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ReactFlow,
   Background,
@@ -9,6 +9,7 @@ import {
   type NodeProps,
   type Node,
   type OnNodesChange,
+  type ReactFlowInstance,
   applyNodeChanges,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
@@ -18,10 +19,28 @@ import {
   Eye,
   Loader2,
   Plus,
+  Trash2,
   Upload,
   XCircle,
 } from "lucide-react"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import {
   Popover,
   PopoverContent,
@@ -49,15 +68,16 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
   const isSelected = useGraphStore((s) => s.selectedNodeId === id)
   const schema = useGraphStore((s) => s.nodeSchemas[data.nodeType as string])
   const projectId = useProjectStore((s) => s.currentProject?.id)
+  const removeNode = useGraphStore((s) => s.removeNode)
   const loadNodeOutput = useExplorerStore((s) => s.loadNodeOutput)
   const setActiveTab = useExplorerStore((s) => s.setActiveTab)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
 
   const isViewable =
     status === "complete" &&
     schema?.outputs.some((t: string) => t === "IMAGE" || t === "LABELS")
 
-  const handleView = (e: React.MouseEvent) => {
-    e.stopPropagation()
+  const handleView = () => {
     if (projectId) {
       loadNodeOutput(projectId, id)
       setActiveTab("explorer")
@@ -65,30 +85,68 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
   }
 
   return (
-    <div
-      className={`min-w-[180px] rounded-lg border bg-card px-3 py-2.5 shadow-sm transition-shadow ${
-        isSelected ? "ring-2 ring-primary" : ""
-      }`}
-    >
-      <Handle type="target" position={Position.Left} className="size-2.5! border-2! bg-muted-foreground/30!" />
-      <div className="flex items-center gap-2">
-        <Upload className="size-3.5 text-muted-foreground" />
-        <span className="text-xs font-medium">{data.label as string}</span>
-        <span className="ml-auto flex items-center gap-1">
-          {isViewable && (
-            <button
-              onClick={handleView}
-              className="rounded p-0.5 text-muted-foreground transition-colors hover:text-primary"
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          className={`min-w-[180px] rounded-lg border bg-card px-3 py-2.5 shadow-sm transition-shadow ${
+            isSelected ? "ring-2 ring-primary" : ""
+          }`}
+        >
+          <Handle type="target" position={Position.Left} className="size-2.5! border-2! bg-muted-foreground/30!" />
+          <div className="flex items-center gap-2">
+            <Upload className="size-3.5 text-muted-foreground" />
+            <span className="text-xs font-medium">{data.label as string}</span>
+            <span className="ml-auto flex items-center gap-1">
+              {isViewable && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleView() }}
+                  className="rounded p-0.5 text-muted-foreground transition-colors hover:text-primary"
+                >
+                  <Eye className="size-3" />
+                </button>
+              )}
+              <StatusBadge status={status} />
+            </span>
+          </div>
+          <div className="mt-1 text-[10px] text-muted-foreground">{data.nodeId as string}</div>
+          <Handle type="source" position={Position.Right} className="size-2.5! border-2! bg-muted-foreground/30!" />
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        {isViewable && (
+          <>
+            <ContextMenuItem onClick={handleView}>
+              <Eye className="size-3.5" />
+              View output
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
+        <ContextMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)}>
+          <Trash2 className="size-3.5" />
+          Delete
+        </ContextMenuItem>
+      </ContextMenuContent>
+      <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete node?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will remove the node and its configuration.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => { if (projectId) removeNode(projectId, id) }}
             >
-              <Eye className="size-3" />
-            </button>
-          )}
-          <StatusBadge status={status} />
-        </span>
-      </div>
-      <div className="mt-1 text-[10px] text-muted-foreground">{data.nodeId as string}</div>
-      <Handle type="source" position={Position.Right} className="size-2.5! border-2! bg-muted-foreground/30!" />
-    </div>
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </ContextMenu>
   )
 }
 
@@ -151,10 +209,12 @@ export function GraphView() {
   const nodes = useGraphStore((s) => s.nodes)
   const edges = useGraphStore((s) => s.edges)
   const setNodes = useGraphStore((s) => s.setNodes)
+  const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
   const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
   const fetchNodeTypes = useGraphStore((s) => s.fetchNodeTypes)
   const fetchGraphNodes = useGraphStore((s) => s.fetchNodes)
   const projectId = useProjectStore((s) => s.currentProject?.id)
+  const rfInstance = useRef<ReactFlowInstance | null>(null)
 
   useEffect(() => {
     fetchNodeTypes()
@@ -163,6 +223,19 @@ export function GraphView() {
   useEffect(() => {
     if (projectId) fetchGraphNodes(projectId)
   }, [projectId, fetchGraphNodes])
+
+  useEffect(() => {
+    if (selectedNodeId && rfInstance.current) {
+      const rf = rfInstance.current;
+      requestAnimationFrame(() => {
+        rf.fitView({
+          nodes: [{ id: selectedNodeId }],
+          duration: 200,
+          padding: 0.3,
+        })
+      })
+    }
+  }, [selectedNodeId])
 
   const onNodesChange: OnNodesChange = useCallback(
     (changes) => setNodes(applyNodeChanges(changes, nodes)),
@@ -180,7 +253,7 @@ export function GraphView() {
   )
 
   return (
-    <div className="relative flex-1">
+    <div className="relative min-h-0 flex-1">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -188,6 +261,7 @@ export function GraphView() {
         onNodesChange={onNodesChange}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
+        onInit={(instance) => { rfInstance.current = instance }}
         fitView
         proOptions={{ hideAttribution: true }}
         className="bg-primary/5"
