@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -8,20 +9,80 @@ import zarr
 
 from backend import storage
 
+_AXIS_TYPE = {"t": "time", "c": "channel", "z": "space", "y": "space", "x": "space"}
+_AXIS_UNIT = {"space": "micrometer", "time": "second"}
+
+_DEFAULT_CHUNKS: dict[str, int] = {"t": 1, "c": 1, "z": 32, "y": 128, "x": 128}
+
+
+@dataclass
+class ZarrHandle:
+    """Handle returned by write_ome_zarr for incremental writes."""
+    root: zarr.Group
+    array: zarr.Array
+
+
+def write_ome_zarr(
+    zarr_path: Path,
+    shape: tuple[int, ...] | list[int],
+    axes: list[str],
+    scales: list[float],
+    dtype: np.dtype | type | str,
+) -> ZarrHandle:
+    """Create an OME-Zarr v2 store with given axes and return a handle for writing data.
+
+    The caller writes data into handle.array (supports slicing for incremental writes).
+    """
+    if len(axes) != len(shape):
+        raise ValueError(f"axes length ({len(axes)}) != shape length ({len(shape)})")
+    if len(scales) != len(axes):
+        raise ValueError(f"scales length ({len(scales)}) != axes length ({len(axes)})")
+
+    chunks = tuple(min(_DEFAULT_CHUNKS.get(a, 128), s) for a, s in zip(axes, shape))
+
+    store = zarr.storage.LocalStore(str(zarr_path))
+    root = zarr.open_group(store, mode="w", zarr_format=2)
+
+    ome_axes = []
+    for a in axes:
+        axis_entry: dict[str, str] = {"name": a, "type": _AXIS_TYPE.get(a, "space")}
+        unit = _AXIS_UNIT.get(axis_entry["type"])
+        if unit:
+            axis_entry["unit"] = unit
+        ome_axes.append(axis_entry)
+
+    root.attrs["multiscales"] = [
+        {
+            "version": "0.4",
+            "name": "data",
+            "axes": ome_axes,
+            "datasets": [
+                {
+                    "path": "0",
+                    "coordinateTransformations": [
+                        {"type": "scale", "scale": scales}
+                    ],
+                }
+            ],
+        }
+    ]
+
+    arr = root.create_array("0", shape=tuple(shape), chunks=chunks, dtype=dtype)
+    return ZarrHandle(root=root, array=arr)
+
+
+# ---------------------------------------------------------------------------
+# Legacy wrappers (used by existing tests)
+# ---------------------------------------------------------------------------
 
 def convert_to_zarr(tif_path: Path, zarr_path: Path) -> dict[str, Any]:
-    """Read a .tif via BioIO, write as Zarr v2 with OME-NGFF 0.4 metadata.
-
-    Returns metadata dict with shape, dtype, and pixel sizes.
-    """
+    """Read a .tif via BioIO, write as Zarr v2 with OME-NGFF 0.4 metadata."""
     from bioio import BioImage
 
     img = BioImage(tif_path)
-
-    # BioIO gives (T, C, Z, Y, X) — squeeze to 3D
     data: np.ndarray = np.squeeze(img.data)
     if data.ndim == 2:
-        data = data[np.newaxis, :, :]  # treat 2D as single-slice 3D
+        data = data[np.newaxis, :, :]
     if data.ndim != 3:
         raise ValueError(
             f"Expected 3D volume after squeezing, got {data.ndim}D shape {data.shape}"
@@ -32,49 +93,16 @@ def convert_to_zarr(tif_path: Path, zarr_path: Path) -> dict[str, Any]:
     scale_y = float(pps.Y) if pps.Y else 1.0
     scale_x = float(pps.X) if pps.X else 1.0
 
-    _write_ome_zarr(data, zarr_path, (scale_z, scale_y, scale_x))
+    handle = write_ome_zarr(
+        zarr_path, data.shape, ["z", "y", "x"], [scale_z, scale_y, scale_x], data.dtype,
+    )
+    handle.array[:] = data
 
     return {
         "shape": list(data.shape),
         "dtype": str(data.dtype),
         "pixel_sizes": {"z": scale_z, "y": scale_y, "x": scale_x},
     }
-
-
-def _write_ome_zarr(
-    data: np.ndarray, zarr_path: Path, scales: tuple[float, float, float]
-) -> None:
-    """Write a 3D numpy array as single-resolution OME-Zarr v2."""
-    z, y, x = data.shape
-    chunks = (
-        min(32, z),
-        min(128, y),
-        min(128, x),
-    )
-
-    store = zarr.storage.LocalStore(str(zarr_path))
-    root = zarr.open_group(store, mode="w", zarr_format=2)
-    root.attrs["multiscales"] = [
-        {
-            "version": "0.4",
-            "name": "volume",
-            "axes": [
-                {"name": "z", "type": "space", "unit": "micrometer"},
-                {"name": "y", "type": "space", "unit": "micrometer"},
-                {"name": "x", "type": "space", "unit": "micrometer"},
-            ],
-            "datasets": [
-                {
-                    "path": "0",
-                    "coordinateTransformations": [
-                        {"type": "scale", "scale": list(scales)}
-                    ],
-                }
-            ],
-        }
-    ]
-    arr = root.create_array("0", shape=data.shape, chunks=chunks, dtype=data.dtype)
-    arr[:] = data
 
 
 def load_volume(project_id: str, data_path: str) -> dict[str, Any]:

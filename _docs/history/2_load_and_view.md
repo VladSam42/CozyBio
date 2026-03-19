@@ -37,20 +37,95 @@ Used **Fluo-N3DH-CE** from the Cell Tracking Challenge — C. elegans embryo nuc
 - Neuroglancer shows cross-sections (XY, XZ, YZ) and a 3D volume rendering. Mouse controls work (rotate, zoom, pan).
 - Projects persist at `~/.cozybio/projects/`. Converted Zarr data persists in `outputs/`.
 
-## Known limitations / next steps to finish Phase 1
+## Phase 1b — Project Start Screen & Creation Wizard
+
+Replaced the always-visible sidebar project list with a Cursor-style start screen and a creation wizard that handles file upload + auto-conversion in one step.
+
+### Backend
+
+- **`backend/src/backend/main.py`** — Added `POST /api/projects/{id}/upload` (multipart file upload). Saves files to `data/`, calls `load_volume()` per file, returns list of volume metadata or per-file errors.
+
+### Frontend
+
+- **`frontend/src/main.tsx`** — Wrapped `<App />` in `<BrowserRouter>` (react-router v7).
+- **`frontend/src/App.tsx`** — Replaced monolithic layout with two routes: `/` → `StartScreen`, `/projects/:id` → `Workspace`.
+- **`frontend/src/components/workspace.tsx`** (new) — Extracted 3-panel layout. Reads `:id` from URL param, fetches project on mount. Home button navigates back to `/`.
+- **`frontend/src/components/start-screen.tsx`** (new) — Full-page landing with CozyBio branding, "New Project" / "Open Recent" buttons, recent projects list (sorted by date). Wizard renders inline on the same page.
+- **`frontend/src/components/create-wizard.tsx`** (new) — Two-step wizard: Step 1 names the project, Step 2 provides file picker with per-file status tracking (pending → uploading → converting → ready/error). "Skip" to create empty project, "Open Project" when files are ready.
+- **`frontend/src/components/project-panel.tsx`** — Simplified to single-project view: data files, loaded volumes, and "Add Data" button (upload + auto-convert). Removed project list, project switching, and creation dialog.
+- **`frontend/src/stores/project.ts`** — Removed `projects` list from store (now local state in StartScreen).
+- **`frontend/src/lib/api.ts`** — Added `uploadFiles()` using `FormData` multipart upload.
+
+### Current state
+
+- `/` shows start screen with recent projects. "New Project" opens inline wizard.
+- Wizard lets user name project, upload .tif files, and auto-converts them. Navigates to workspace on completion.
+- `/projects/:id` loads the workspace with project from URL. Home button returns to start screen.
+- "Add Data" button in workspace sidebar uploads + converts additional files.
+- Browser back/forward, refresh, and bookmarkable project URLs all work.
+
+## Phase 2a — Node System & DataLoader UX
+
+Replaced the upload-and-convert workflow with a node-based processing graph. Projects now start as name-only, and users build pipelines by adding/configuring nodes on a canvas.
+
+### Node system (backend)
+
+- **`nodes/base.py`** — `CozyNode` ABC defining the node contract (`INPUT_TYPES`, `RETURN_TYPES`, `FUNCTION`, `CATEGORY`). `get_schema()` serializes the definition for the frontend.
+- **`nodes/registry.py`** — Singleton `NodeRegistry` for discovering and validating `CozyNode` definitions at startup.
+- **`nodes/loaders/load_image.py`** — `DataLoader` node. Loads microscopy data from files/directories/globs via BioIO, writes OME-Zarr. Supports modes: auto, single, time_series, batch. Rich `INPUT_TYPES` with `label`, `description`, `placeholder`, `option_labels`, `visible_when` for conditional field visibility. `data_handling` param lets users reference data in place or copy into the project folder. `limit_range`/`range_start`/`range_end` replace the old cryptic `time_range` string.
+- **`backend/src/backend/volume.py`** — Generalized `write_ome_zarr()` accepting any axis combination (2D through TCZYX) with incremental write support via `ZarrHandle`.
+- **`backend/src/backend/storage.py`** — Node instance CRUD (`list_nodes`, `read_node`, `write_node`, `delete_node`). Project registry (`~/.cozybio/projects.json`) mapping IDs to absolute paths, enabling custom project locations. `ensure_project` accepts optional `location` parameter.
+- **`backend/src/backend/runner.py`** — Graph execution: topological sort, sequential node execution, input resolution from upstream outputs, `status.json` persistence, WebSocket events.
+- **`backend/src/backend/main.py`** — New endpoints: node types (`GET /api/node-types`), node CRUD (`/api/projects/{id}/nodes`), graph execution (`POST /api/projects/{id}/run`), path inspection (`POST /api/projects/{id}/inspect`), native OS file picker (`POST /api/browse` via tkinter subprocess), open project folder (`POST /api/projects/{id}/open-folder`). Removed old upload/load endpoints.
+
+### Frontend
+
+- **`frontend/src/stores/graph.ts`** — Zustand store for node graph state (React Flow nodes/edges, schemas, instances, statuses, CRUD actions).
+- **`frontend/src/components/workspace.tsx`** — Canvas-centric layout: switchable Canvas/Explorer tabs in center, always-visible Chat panel on right. "Open project folder" button in header.
+- **`frontend/src/components/graph-view.tsx`** — `@xyflow/react` canvas with custom node component (status, type, ID) and "Add Node" popover.
+- **`frontend/src/components/node-config-panel.tsx`** — Dynamic config form reading schema metadata: labels, descriptions, option_labels for ENUMs, `visible_when` conditional visibility, BOOL toggle via Switch, auto-inspect on source selection (Browse or blur), inline inspect summary with mode suggestions.
+- **`frontend/src/components/create-wizard.tsx`** — Simplified to name + optional location (Browse button, path preview).
+- **`frontend/src/lib/api.ts`** — Added `fetchNodeTypes`, `fetchNodes`, `createNode`, `updateNode`, `deleteNode`, `runGraph`, `inspectPath`, `browseForPath`, `openProjectFolder`.
+
+### Code review fixes
+
+Post-implementation review identified and fixed several issues:
+
+- **DRY load methods** — Extracted `_extract_channel_and_axes()` helper in `load_image.py`, removing duplicated channel selection + ndim-to-axes logic from `_load_single`, `_load_time_series`, `_load_batch`.
+- **Glob copy fix** — `_copy_to_project` now handles glob patterns by resolving via `_collect_files` before copying.
+- **Parameterized Browse** — `handleBrowse` in `node-config-panel.tsx` accepts a field `key` parameter instead of hardcoding `"source"`. Auto-inspect scoped to source field only.
+- **Error feedback** — Added `toast.error()` in `create-wizard.tsx` catch block for project creation failures.
+- **Registry cache** — `storage.py` caches `projects.json` in memory (`_registry_cache`), invalidated on write. Avoids repeated disk reads on every API call.
+- **Platform robustness** — `open_project_folder` supports Windows (`os.startfile`). `_inspect_directory` wrapped in `asyncio.to_thread`. Browse script has `try/except` with stderr reporting.
+- **Slug sanitization** — `_slugify()` in `main.py` strips non-alphanumeric characters, collapses hyphens. Frontend preview matches backend logic.
+- **Architecture docs synced** — `_docs/architecture/nodes.md` updated with current `DataLoader` INPUT_TYPES and `load()` signature.
+
+### UI design overhaul
+
+Replaced the placeholder black-and-white styling with a professional light-mode design for biology researchers.
+
+- **Blue-accented theme** — `frontend/src/index.css` rewritten with a cohesive blue palette: `--primary: oklch(0.5 0.16 250)` (deep blue) for actions, cool-gray backgrounds/foregrounds (`oklch(0.985 0.005 250)` background, `oklch(0.18 0.02 250)` foreground). Removed dark mode CSS (`.dark` block, `@custom-variant dark`). Removed unused `next-themes` dependency.
+- **Resizable/collapsible chat panel** — `workspace.tsx` now uses `react-resizable-panels` v4 API directly (`Group`, `Panel`, `Separator`, `useDefaultLayout`, `usePanelRef`). Chat panel is drag-resizable (15%–45%), collapsible to 0% via handle drag, with a header toggle button (`PanelRight` icon). Layout persists via `useDefaultLayout` hook + localStorage. Open/closed state persists separately.
+- **Node config panel scroll** — Changed `max-h-[50%]` to `max-h-[50vh]` with `overflow-hidden` so the `ScrollArea` scrolls correctly within viewport bounds.
+- **Subtle accents** — `bg-primary/5` tint on the React Flow canvas, `bg-muted/50` on the node config panel header bar.
+
+### Current state
+
+- Create project (with optional custom location), add DataLoader node, browse for data via native OS picker, configure mode/channel/range, run graph → OME-Zarr output.
+- Supports Fluo-N3DH-CE as batch of 3D volumes, 3D+T time series, or batch of 3D+T.
+- Clean blue-themed UI with resizable chat panel, scrollable node config, and proper error feedback.
+- Explorer tab is a placeholder for Phase 2b neuroglancer integration.
+
+## Known limitations / next steps
 
 ### Time dimension handling
 The Fluo-N3DH-CE dataset is a time series (t000.tif, t001.tif, ...). Currently we load a single timepoint as a static 3D volume. To properly support this data:
-- Project creation should include a **data type selector** (single volume vs. time series vs. batch of independent samples).
-- For time series: load all timepoints into a single 4D (TZYX) OME-Zarr with a time axis, and use neuroglancer's time dimension slider for video-style playback.
-- For batch of independent samples (e.g. 100 organoids): each file is a separate volume. The Explorer should provide instance browsing (prev/next), not a timeline.
+- For time series: load all timepoints into a single 4D (TZYX) OME-Zarr with a time axis, and use neuroglancer's time dimension slider.
+- For batch of independent samples: each file is a separate volume with instance browsing (prev/next).
 - The `convert_to_zarr` function needs to handle the T dimension from BioIO's 5D (TCZYX) output instead of always squeezing it away.
 
-### Project creation wizard
-The current flow requires manually copying .tif files into the project's `data/` folder. A proper creation wizard should:
-- Let the user pick files from their filesystem (file input dialog).
-- Auto-detect data type from file metadata (BioIO dimensions).
-- Trigger conversion/import as part of project creation (or create a LoadVolume node for it — bridges into Phase 2's node system).
+### shadcn resizable wrapper outdated
+The shadcn `resizable.tsx` component was generated for `react-resizable-panels` v2 API but v4 is installed. The workspace bypasses the wrapper and imports directly from `react-resizable-panels`. The shadcn wrapper should either be updated to match v4 or removed.
 
 ---
 

@@ -1,0 +1,3 @@
+display_name: Neuroglancer Integration
+short_description: Embed neuroglancer 3D/4D volume viewer in React+Vite
+default_prompt: Help me work with neuroglancer in the CozyBio frontend

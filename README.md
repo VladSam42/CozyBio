@@ -28,6 +28,7 @@ Or run them separately in two terminals:
 ```bash
 make backend   # FastAPI on http://127.0.0.1:8000
 make frontend  # Vite on http://localhost:5173
+# if errors about nvm version: nvm install 22 && nvm use 22
 ```
 
 Then open **http://localhost:5173**.

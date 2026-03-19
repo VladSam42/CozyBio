@@ -1,0 +1,4 @@
+interface:
+  display_name: "Code Review"
+  short_description: "Architect-level code review and refactoring"
+  default_prompt: "Use $code-review to review the recently implemented features and identify issues."

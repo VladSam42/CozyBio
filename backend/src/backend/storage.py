@@ -6,10 +6,44 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-PROJECTS_ROOT = Path.home() / ".cozybio" / "projects"
+COZYBIO_ROOT = Path.home() / ".cozybio"
+PROJECTS_ROOT = COZYBIO_ROOT / "projects"
+REGISTRY_PATH = COZYBIO_ROOT / "projects.json"
+
+
+_registry_cache: dict[str, str] | None = None
+
+
+def _load_registry() -> dict[str, str]:
+    """Load the project registry mapping id -> absolute path (cached in memory)."""
+    global _registry_cache
+    if _registry_cache is not None:
+        return _registry_cache
+    if REGISTRY_PATH.exists():
+        _registry_cache = json.loads(REGISTRY_PATH.read_text())
+    else:
+        _registry_cache = {}
+    return _registry_cache
+
+
+def _save_registry(registry: dict[str, str]) -> None:
+    global _registry_cache
+    COZYBIO_ROOT.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=COZYBIO_ROOT, suffix=".tmp")
+    try:
+        with open(fd, "w") as f:
+            json.dump(registry, f, indent=2)
+        Path(tmp).replace(REGISTRY_PATH)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    _registry_cache = registry
 
 
 def _project_root(project_id: str) -> Path:
+    registry = _load_registry()
+    if project_id in registry:
+        return Path(registry[project_id])
     return PROJECTS_ROOT / project_id
 
 
@@ -55,32 +89,61 @@ def list_dir(project_id: str, logical_path: str = ".") -> list[str]:
     return sorted(p.name for p in path.iterdir() if not p.name.startswith("."))
 
 
-def ensure_project(project_id: str, name: str) -> Path:
+def ensure_project(
+    project_id: str,
+    name: str,
+    location: str | None = None,
+) -> Path:
     """Create project directory structure and cozybio.json. Returns project root."""
-    root = _project_root(project_id)
+    if location:
+        root = Path(location) / project_id
+    else:
+        root = PROJECTS_ROOT / project_id
+
     if root.exists():
         raise FileExistsError(f"Project already exists: {project_id}")
+
     root.mkdir(parents=True)
     for sub in ("data", "nodes", "outputs"):
         (root / sub).mkdir()
+
+    # Register in the project registry
+    registry = _load_registry()
+    registry[project_id] = str(root)
+    _save_registry(registry)
+
     meta = {
         "name": name,
         "format_version": 1,
         "created": datetime.now(timezone.utc).isoformat(),
     }
+    if location:
+        meta["location"] = str(root)
     write_json(project_id, "cozybio.json", meta)
     return root
 
 
 def list_projects() -> list[dict[str, Any]]:
-    """Return metadata for every project found under PROJECTS_ROOT."""
+    """Return metadata for every project in the registry."""
     PROJECTS_ROOT.mkdir(parents=True, exist_ok=True)
-    projects: list[dict[str, Any]] = []
-    for d in sorted(PROJECTS_ROOT.iterdir()):
+    registry = _load_registry()
+
+    # Also discover any projects in default location not yet in registry
+    updated = False
+    for d in PROJECTS_ROOT.iterdir():
         meta_path = d / "cozybio.json"
-        if d.is_dir() and meta_path.exists():
+        if d.is_dir() and meta_path.exists() and d.name not in registry:
+            registry[d.name] = str(d)
+            updated = True
+    if updated:
+        _save_registry(registry)
+
+    projects: list[dict[str, Any]] = []
+    for pid, path_str in sorted(registry.items()):
+        meta_path = Path(path_str) / "cozybio.json"
+        if meta_path.exists():
             meta = json.loads(meta_path.read_text())
-            meta["id"] = d.name
+            meta["id"] = pid
             projects.append(meta)
     return projects
 
@@ -92,3 +155,34 @@ def get_project(project_id: str) -> dict[str, Any]:
     meta["data_files"] = list_dir(project_id, "data")
     meta["outputs"] = list_dir(project_id, "outputs")
     return meta
+
+
+# ---------------------------------------------------------------------------
+# Node instance CRUD
+# ---------------------------------------------------------------------------
+
+def list_nodes(project_id: str) -> list[dict[str, Any]]:
+    """Read all node instance JSON files from the project's nodes/ directory."""
+    nodes_dir = resolve_path(project_id, "nodes")
+    if not nodes_dir.is_dir():
+        return []
+    result = []
+    for p in sorted(nodes_dir.iterdir()):
+        if p.suffix == ".json" and not p.name.startswith("."):
+            result.append(json.loads(p.read_text()))
+    return result
+
+
+def read_node(project_id: str, node_id: str) -> dict[str, Any]:
+    return read_json(project_id, f"nodes/{node_id}.json")
+
+
+def write_node(project_id: str, node_id: str, data: dict[str, Any]) -> None:
+    write_json(project_id, f"nodes/{node_id}.json", data)
+
+
+def delete_node(project_id: str, node_id: str) -> None:
+    path = resolve_path(project_id, f"nodes/{node_id}.json")
+    if not path.exists():
+        raise FileNotFoundError(f"Node not found: {node_id}")
+    path.unlink()

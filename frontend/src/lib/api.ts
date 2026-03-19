@@ -1,0 +1,225 @@
+import type { Project } from "@/stores/project"
+
+export async function fetchHealth(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/health")
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+export async function fetchProjects(): Promise<Project[]> {
+  const res = await fetch("/api/projects")
+  if (!res.ok) throw new Error("Failed to fetch projects")
+  return res.json()
+}
+
+export async function fetchProject(id: string): Promise<Project> {
+  const res = await fetch(`/api/projects/${id}`)
+  if (!res.ok) throw new Error(`Failed to fetch project ${id}`)
+  return res.json()
+}
+
+export async function createProject(
+  name: string,
+  location?: string,
+): Promise<Project> {
+  const body: Record<string, string> = { name }
+  if (location) body.location = location
+  const res = await fetch("/api/projects", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to create project")
+  }
+  return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Project actions
+// ---------------------------------------------------------------------------
+
+export async function openProjectFolder(projectId: string): Promise<void> {
+  await fetch(`/api/projects/${projectId}/open-folder`, { method: "POST" })
+}
+
+// ---------------------------------------------------------------------------
+// Node types
+// ---------------------------------------------------------------------------
+
+export interface NodeTypeSchema {
+  type: string
+  category: string
+  description: string
+  inputs: Record<string, Record<string, [string, Record<string, unknown>]>>
+  outputs: string[]
+  function: string
+  resources: Record<string, number>
+}
+
+export async function fetchNodeTypes(): Promise<Record<string, NodeTypeSchema>> {
+  const res = await fetch("/api/node-types")
+  if (!res.ok) throw new Error("Failed to fetch node types")
+  return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Node instances
+// ---------------------------------------------------------------------------
+
+export interface NodeInstance {
+  id: string
+  type: string
+  params: Record<string, unknown>
+  inputs: Record<string, unknown>
+}
+
+export async function fetchNodes(
+  projectId: string,
+): Promise<NodeInstance[]> {
+  const res = await fetch(`/api/projects/${projectId}/nodes`)
+  if (!res.ok) throw new Error("Failed to fetch nodes")
+  return res.json()
+}
+
+export async function createNode(
+  projectId: string,
+  data: NodeInstance,
+): Promise<NodeInstance> {
+  const res = await fetch(`/api/projects/${projectId}/nodes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to create node")
+  }
+  return res.json()
+}
+
+export async function updateNode(
+  projectId: string,
+  nodeId: string,
+  data: { params?: Record<string, unknown>; inputs?: Record<string, unknown> },
+): Promise<NodeInstance> {
+  const res = await fetch(`/api/projects/${projectId}/nodes/${nodeId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to update node")
+  }
+  return res.json()
+}
+
+export async function deleteNode(
+  projectId: string,
+  nodeId: string,
+): Promise<void> {
+  const res = await fetch(`/api/projects/${projectId}/nodes/${nodeId}`, {
+    method: "DELETE",
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to delete node")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Execution
+// ---------------------------------------------------------------------------
+
+export interface RunResult {
+  statuses: Record<string, { status: string; error?: string }>
+  events: Array<Record<string, unknown>>
+}
+
+export async function runGraph(projectId: string): Promise<RunResult> {
+  const res = await fetch(`/api/projects/${projectId}/run`, { method: "POST" })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Execution failed")
+  }
+  return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Browse (native OS dialog)
+// ---------------------------------------------------------------------------
+
+export async function browseForPath(
+  mode: "directory" | "file" = "directory",
+): Promise<string | null> {
+  const res = await fetch("/api/browse", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  })
+  if (!res.ok) return null
+  const data = await res.json()
+  return data.path ?? null
+}
+
+// ---------------------------------------------------------------------------
+// Inspect
+// ---------------------------------------------------------------------------
+
+export interface InspectResult {
+  type: "file" | "directory"
+  name?: string
+  path?: string
+  shape?: number[]
+  dims?: string[]
+  dtype?: string
+  pixel_sizes?: Record<string, number | null>
+  channel_names?: string[] | null
+  file_count?: number
+  files?: string[]
+  sample?: InspectResult
+}
+
+export async function inspectPath(
+  projectId: string,
+  path: string,
+): Promise<InspectResult> {
+  const res = await fetch(`/api/projects/${projectId}/inspect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Inspect failed")
+  }
+  return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Node output
+// ---------------------------------------------------------------------------
+
+export interface NodeOutputInfo {
+  axes: string[]
+  shape: number[]
+  dtype: string
+  pixel_sizes: Record<string, number>
+}
+
+export async function fetchNodeOutput(
+  projectId: string,
+  nodeId: string,
+): Promise<NodeOutputInfo> {
+  const res = await fetch(`/api/projects/${projectId}/outputs/${nodeId}`)
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "No output found")
+  }
+  return res.json()
+}

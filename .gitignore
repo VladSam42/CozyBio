@@ -33,6 +33,7 @@ vtk-js/
 bioio/
 bioformats/
 deepagents/
+n8n/
 
 # CozyBio runtime
 *.local

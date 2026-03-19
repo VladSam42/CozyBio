@@ -8,23 +8,35 @@ alwaysApply: false
 
 ## Architecture
 
-Single-page React app (Vite, no router yet). Separation of concerns via layers:
+Single-page React app built with Vite. Separation of concerns via layers:
 
+- **Router** — React Router v7 (BrowserRouter). Two routes: `/` (start screen) and `/projects/:id` (workspace). Keep routing flat — no nested routes or layout routes unless genuinely needed.
 - **Stores** (`src/stores/`) — Zustand stores. All backend communication and shared state lives here. One store per domain (connection, project, execution, chat).
 - **Hooks** (`src/hooks/`) — Custom hooks that wire stores to side effects (WebSocket, polling) or derive view-ready state. Keep hooks thin.
 - **Components** (`src/components/`) — React components. No direct `fetch` calls, no business logic. Read from stores via selectors, dispatch actions.
 - **Lib** (`src/lib/`) — Pure utilities and API client functions. No React imports.
 - **UI primitives** (`src/components/ui/`) — shadcn components only. Never edit these manually; use `pnpm dlx shadcn@latest add <component>`.
 
+## Routing
+
+```
+/                   → StartScreen (project list + create wizard)
+/projects/:id       → Workspace (3-panel layout: project sidebar | explorer/graph | chat)
+```
+
+Use `useNavigate()` for programmatic navigation, `useParams()` to read `:id`. The workspace loads the project from the URL param on mount — project state is derived from the URL, not the other way around.
+
 ## Directory Structure
 
 ```
 src/
-├── main.tsx
-├── App.tsx              # Root layout, panel wiring
+├── main.tsx             # BrowserRouter wraps App
+├── App.tsx              # Route definitions
 ├── index.css            # Tailwind + shadcn tokens
 ├── components/
 │   ├── ui/              # shadcn primitives (do not edit manually)
+│   ├── start-screen.tsx # Landing page with project list + create wizard
+│   ├── workspace.tsx    # 3-panel layout (wraps explorer, graph, chat, project panel)
 │   ├── explorer-view.tsx
 │   ├── graph-view.tsx
 │   ├── chat-panel.tsx
