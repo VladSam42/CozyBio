@@ -234,6 +234,7 @@ class DataLoader(CozyNode):
             "zarr_path": str(zarr_path),
             "shape": list(data.shape),
             "axes": axes,
+            "scales": scale_vals,
             "dtype": str(data.dtype),
         },)
 
@@ -271,6 +272,7 @@ class DataLoader(CozyNode):
             "zarr_path": str(zarr_path),
             "shape": list(full_shape),
             "axes": t_axes,
+            "scales": t_scales,
             "dtype": str(first_data.dtype),
         },)
 
@@ -298,6 +300,7 @@ class DataLoader(CozyNode):
                 "zarr_path": str(zarr_path),
                 "shape": list(data.shape),
                 "axes": axes,
+                "scales": scale_vals,
                 "dtype": str(data.dtype),
                 "source": f.name,
             })
