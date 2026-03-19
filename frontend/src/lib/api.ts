@@ -237,6 +237,7 @@ export interface NodeOutputInfo {
   shape: number[]
   dtype: string
   pixel_sizes: Record<string, number>
+  chunks: number[]
 }
 
 export async function fetchNodeOutput(

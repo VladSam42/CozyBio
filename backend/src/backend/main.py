@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -487,7 +487,7 @@ def _read_zarr_metadata(zarr_dir: Path) -> dict[str, Any]:
         if t.get("type") == "scale":
             for axis, scale in zip(axes, t["scale"]):
                 pixel_sizes[axis] = scale
-    return {"axes": axes, "shape": zarray["shape"], "dtype": zarray["dtype"], "pixel_sizes": pixel_sizes}
+    return {"axes": axes, "shape": zarray["shape"], "dtype": zarray["dtype"], "pixel_sizes": pixel_sizes, "chunks": zarray.get("chunks", [])}
 
 
 @app.get("/api/projects/{project_id}/outputs/{node_id}")
@@ -507,19 +507,25 @@ async def get_node_output(project_id: str, node_id: str):
 # ---------------------------------------------------------------------------
 
 ZARR_JSON_FILES = {".zgroup", ".zattrs", ".zarray"}
+ZARR_CACHE_HEADERS = {"Cache-Control": "public, max-age=3600, immutable"}
 
 
 @app.get("/api/zarr/{project_id}/{path:path}")
-async def serve_zarr(project_id: str, path: str):
+async def serve_zarr(project_id: str, path: str, request: Request):
     """Serve OME-Zarr files from a project's outputs directory."""
     file_path = storage.resolve_path(project_id, f"outputs/{path}")
     if not file_path.is_file():
         raise HTTPException(404, "Chunk not found")
 
-    content = file_path.read_bytes()
-    if file_path.name in ZARR_JSON_FILES:
-        return Response(content=content, media_type="application/json")
-    return Response(content=content, media_type="application/octet-stream")
+    stat = file_path.stat()
+    etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={**ZARR_CACHE_HEADERS, "ETag": etag})
+
+    content = await asyncio.to_thread(file_path.read_bytes)
+    media = "application/json" if file_path.name in ZARR_JSON_FILES else "application/octet-stream"
+    return Response(content=content, media_type=media, headers={**ZARR_CACHE_HEADERS, "ETag": etag})
 
 
 # ---------------------------------------------------------------------------

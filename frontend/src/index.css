@@ -91,4 +91,9 @@
   html {
     @apply font-sans;
   }
+
+  .neuroglancer-data-panel-layout-controls,
+  .neuroglancer-display-dimensions-widget {
+    display: none !important;
+  }
 }

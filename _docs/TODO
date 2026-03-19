@@ -5,3 +5,5 @@ neuroglancer ui:
 
 nice to haves:
 - stop execution button
+- time play/pause button issue for 4d data
+- remove the z slider

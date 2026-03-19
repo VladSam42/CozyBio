@@ -1,9 +1,125 @@
 import "neuroglancer"
 import { setDefaultInputEventBindings } from "neuroglancer/unstable/ui/default_input_event_bindings.js"
 import { makeMinimalViewer } from "neuroglancer/unstable/ui/minimal_viewer.js"
-import type { ViewerHandle, ViewerLayout, RenderingParams } from "./types"
+import { LAYOUTS, makeNamedSliceView, makeOrthogonalSliceViews, getCommonViewerState } from "neuroglancer/unstable/data_panel_layout.js"
+import { box, withFlex } from "neuroglancer/unstable/layout.js"
+import { SliceViewPanel } from "neuroglancer/unstable/sliceview/panel.js"
+import { PerspectivePanel } from "neuroglancer/unstable/perspective_view/panel.js"
+import { RefCounted } from "neuroglancer/unstable/util/disposable.js"
+import { removeChildren } from "neuroglancer/unstable/util/dom.js"
+import { TrackableBoolean } from "neuroglancer/unstable/trackable_boolean.js"
+import type { ViewerHandle, ViewerSnapshot, PanelId, VolumeMode } from "./types"
 
-export function initViewer(target: HTMLElement) {
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// ---------------------------------------------------------------------------
+// Custom layout registration (extends NG's built-in 9 layouts)
+// ---------------------------------------------------------------------------
+
+type NamedAxes = "xy" | "xz" | "yz"
+
+function makeLayout(container: any, element: any) {
+  const layout = new RefCounted() as any
+  layout.container = container
+  layout.rootElement = element
+  const origDisposed = layout.disposed
+  layout.disposed = function () { removeChildren(element); origDisposed.call(this) }
+  return layout
+}
+
+function svState(viewer: any, scaleBar: boolean) {
+  return {
+    ...getCommonViewerState(viewer),
+    navigationState: viewer.navigationState,
+    inputEventMap: viewer.inputEventBindings.sliceView,
+    showScaleBar: scaleBar ? viewer.showScaleBar : new TrackableBoolean(false, false),
+  }
+}
+
+function pState(container: any) {
+  const v = container.viewer
+  return {
+    ...getCommonViewerState(v),
+    navigationState: v.perspectiveNavigationState,
+    inputEventMap: v.inputEventBindings.perspectiveView,
+    orthographicProjection: container.specification.orthographicProjection,
+    showScaleBar: v.showScaleBar,
+    rpc: v.chunkManager.rpc,
+    showSliceViews: v.showPerspectiveSliceViews,
+    showSliceViewsCheckbox: true,
+  }
+}
+
+function sp(layout: any, viewer: any, sv: any, bar: boolean) {
+  return (el: any) => layout.registerDisposer(new SliceViewPanel(viewer.display, el, sv, svState(viewer, bar)))
+}
+
+for (const [a1, a2] of [["xy", "xz"], ["xy", "yz"], ["xz", "yz"]] as [NamedAxes, NamedAxes][]) {
+  LAYOUTS.set(`${a1}-${a2}`, {
+    factory: (container: any, element: any, viewer: any) => {
+      const l = makeLayout(container, element)
+      const s1 = makeNamedSliceView(viewer, a1), s2 = makeNamedSliceView(viewer, a2)
+      box("row", [withFlex(1, sp(l, viewer, s1, true)), withFlex(1, sp(l, viewer, s2, false))])(element)
+      return l
+    },
+  })
+  LAYOUTS.set(`${a1}-${a2}-3d`, {
+    factory: (container: any, element: any, viewer: any) => {
+      const l = makeLayout(container, element)
+      const s1 = makeNamedSliceView(viewer, a1), s2 = makeNamedSliceView(viewer, a2)
+      withFlex(1, box("row", [
+        withFlex(1, box("column", [withFlex(1, sp(l, viewer, s1, true)), withFlex(1, sp(l, viewer, s2, false))])),
+        withFlex(1, (el: any) => {
+          const p = l.registerDisposer(new PerspectivePanel(viewer.display, el, pState(container)))
+          p.sliceViews.set(s1.addRef(), false)
+          p.sliceViews.set(s2.addRef(), false)
+        }),
+      ]))(element)
+      return l
+    },
+  })
+}
+LAYOUTS.set("xy-xz-yz", {
+  factory: (container: any, element: any, viewer: any) => {
+    const l = makeLayout(container, element)
+    const svs = makeOrthogonalSliceViews(viewer)
+    box("row", [
+      withFlex(1, sp(l, viewer, svs.get("xy")!, true)),
+      withFlex(1, sp(l, viewer, svs.get("xz")!, false)),
+      withFlex(1, sp(l, viewer, svs.get("yz")!, false)),
+    ])(element)
+    return l
+  },
+})
+
+// ---------------------------------------------------------------------------
+
+const VOLUME_MODE_MAP: Record<VolumeMode, number> = { off: 0, on: 1, max: 2, min: 3 }
+
+const PANEL_LAYOUT_MAP: Record<string, string> = {
+  xy: "xy",
+  xz: "xz",
+  yz: "yz",
+  "3d": "3d",
+  "3d+xy": "xy-3d",
+  "3d+xz": "xz-3d",
+  "3d+yz": "yz-3d",
+  "xy+xz": "xy-xz",
+  "xy+yz": "xy-yz",
+  "xz+yz": "xz-yz",
+  "3d+xy+xz": "xy-xz-3d",
+  "3d+xy+yz": "xy-yz-3d",
+  "3d+xz+yz": "xz-yz-3d",
+  "xy+xz+yz": "xy-xz-yz",
+  "3d+xy+xz+yz": "4panel",
+}
+
+function panelsToLayout(panels: Set<PanelId>): string {
+  const key = [...panels].sort().join("+")
+  return PANEL_LAYOUT_MAP[key] ?? "4panel"
+}
+
+function initViewer(target: HTMLElement) {
   const viewer = makeMinimalViewer({
     target,
     showTopBar: false,
@@ -11,6 +127,16 @@ export function initViewer(target: HTMLElement) {
     showPanelBorders: false,
     showLayerPanel: false,
     showLayerHoverValues: false,
+    showLocation: false,
+    showHelpButton: false,
+    showSettingsButton: false,
+    showEditStateButton: false,
+    showScreenshotButton: false,
+    showToolPaletteButton: false,
+    showLayerListPanelButton: false,
+    showSelectionPanelButton: false,
+    showLayerSidePanelButton: false,
+    showAnnotationToolStatus: false,
   })
   setDefaultInputEventBindings(viewer.inputEventBindings)
   viewer.inputEventBindings.global.delete("keyn")
@@ -18,75 +144,198 @@ export function initViewer(target: HTMLElement) {
   return viewer
 }
 
-const LAYOUTS: ViewerLayout[] = [
-  { id: "4panel", label: "4-panel" },
-  { id: "xy", label: "XY" },
-  { id: "3d", label: "3D" },
-]
-
 export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
-  const viewer = initViewer(target)
+  const viewer = initViewer(target) as any
+  let currentPanels: Set<PanelId> = new Set(["xy", "3d"])
+  let currentOpacity = 1
+  let currentVolumeMode: VolumeMode = "max"
+  let disposed = false
+  let pendingSpatialAxes: string[] | null = null
 
-  let currentLayout = "4panel"
-  let currentSource = ""
-  let currentParams: RenderingParams = { contrastMin: 0, contrastMax: 1, opacity: 1 }
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  let positionCallback: ((pos: Record<string, number>) => void) | null = null
+  let rafPending = false
 
-  function buildState() {
-    if (!currentSource) return null
-    return {
-      layers: [
-        {
-          type: "image" as const,
-          source: currentSource,
-          name: "volume",
-          opacity: currentParams.opacity,
-        },
-      ],
-      layout: currentLayout,
+  function readPosition(): Record<string, number> {
+    const cs = viewer.coordinateSpace?.value
+    if (!cs) return {}
+    const pos = viewer.position?.value
+    if (!pos) return {}
+    const result: Record<string, number> = {}
+    for (let i = 0; i < cs.rank; i++) {
+      result[cs.names[i]] = Math.round(pos[i])
+    }
+    return result
+  }
+
+  function onNgPositionChanged() {
+    if (!positionCallback || rafPending) return
+    rafPending = true
+    requestAnimationFrame(() => {
+      rafPending = false
+      if (positionCallback && !disposed) positionCallback(readPosition())
+    })
+  }
+
+  viewer.position.changed.add(onNgPositionChanged)
+
+  function applyPendingSpatialAxes() {
+    if (!pendingSpatialAxes) return
+    const cs = viewer.coordinateSpace?.value
+    if (!cs || cs.rank === 0) return
+    const axes = pendingSpatialAxes
+    const hasAll = axes.every((a: string) => cs.names.includes(a))
+    if (!hasAll) return
+    const needsDimFix = cs.rank > 3
+    pendingSpatialAxes = null
+    viewer.displayDimensions.restoreState(axes)
+    if (needsDimFix) {
+      viewer.projectionScale.reset()
+      const managed = viewer.layerManager?.managedLayers?.[0]
+      const layer = managed?.layer
+      if (layer?.volumeRenderingMode && currentVolumeMode !== "off") {
+        layer.volumeRenderingMode.value = 0
+        layer.volumeRenderingMode.value = VOLUME_MODE_MAP[currentVolumeMode]
+      }
     }
   }
+  viewer.coordinateSpace.changed.add(applyPendingSpatialAxes)
 
-  function applyImmediate() {
-    const state = buildState()
-    if (state) viewer.state.restoreState(state)
+  function getImageLayer(): any | null {
+    const managed = viewer.layerManager?.managedLayers?.[0]
+    return managed?.layer ?? null
   }
 
-  function applyDebounced() {
-    if (debounceTimer) clearTimeout(debounceTimer)
-    debounceTimer = setTimeout(applyImmediate, 50)
+  function getShaderControl(): any | null {
+    const layer = getImageLayer()
+    return layer?.shaderControlState?.state?.get("normalized") ?? null
   }
 
-  return {
-    setSource(zarrUrl: string) {
-      const source = `zarr2://${zarrUrl}`
-      if (source === currentSource) return
-      currentSource = source
-      applyImmediate()
+  const handle: ViewerHandle = {
+    setSource(zarrUrl: string, spatialAxes?: string[]) {
+      const layout = panelsToLayout(currentPanels)
+      pendingSpatialAxes = spatialAxes?.length ? spatialAxes : null
+      viewer.state.restoreState({
+        showAxisLines: false,
+        showScaleBar: true,
+        showSlices: true,
+        layers: [
+          {
+            type: "image",
+            source: `zarr2://${zarrUrl}`,
+            name: "volume",
+            volumeRendering: currentVolumeMode,
+          },
+        ],
+        layout,
+      })
     },
 
-    setRenderingParams(params: RenderingParams) {
-      currentParams = params
-      applyDebounced()
+    setDimensionPosition(dim: string, value: number) {
+      const cs = viewer.coordinateSpace?.value
+      if (!cs) return
+      const idx = cs.names.indexOf(dim)
+      if (idx < 0) return
+      const pos = new Float32Array(viewer.position.value)
+      pos[idx] = value
+      viewer.position.value = pos
     },
 
-    setLayout(layoutId: string) {
-      if (layoutId === currentLayout) return
-      currentLayout = layoutId
-      applyImmediate()
+    getPosition: readPosition,
+
+    setPlayback(playing: boolean) {
+      const cs = viewer.coordinateSpace?.value
+      if (!cs) return
+      const tIdx = cs.names.indexOf("t")
+      if (tIdx < 0) return
+      viewer.velocity.togglePlayback(cs.ids[tIdx], playing)
     },
 
-    getAvailableLayouts() {
-      return LAYOUTS
+    isPlaying(): boolean {
+      const cs = viewer.coordinateSpace?.value
+      if (!cs) return false
+      const tIdx = cs.names.indexOf("t")
+      if (tIdx < 0) return false
+      const vel = viewer.velocity.get(cs.ids[tIdx])
+      return vel ? !vel.paused : false
     },
 
-    getLayout() {
-      return currentLayout
+    setContrast(min: number, max: number) {
+      const ctrl = getShaderControl()
+      if (!ctrl?.trackable) return
+      ctrl.trackable.value = { ...ctrl.trackable.value, window: [min, max] }
+    },
+
+    getContrast(): { min: number; max: number } | null {
+      const ctrl = getShaderControl()
+      if (!ctrl?.trackable) return null
+      const w = ctrl.trackable.value?.window
+      if (!w || w.length < 2) return null
+      return { min: w[0], max: w[1] }
+    },
+
+    setOpacity(opacity: number) {
+      currentOpacity = opacity
+      const managed = viewer.layerManager?.managedLayers?.[0]
+      const layer = managed?.layer
+      if (layer && "opacity" in layer) {
+        ;(layer as any).opacity.value = opacity
+      }
+    },
+
+    setPanels(panels: Set<PanelId>) {
+      if (panels.size === 0) return
+      currentPanels = new Set(panels)
+      const layout = panelsToLayout(currentPanels)
+      viewer.layout.restoreState(layout)
+    },
+
+    setVolumeMode(mode: VolumeMode) {
+      currentVolumeMode = mode
+      const managed = viewer.layerManager?.managedLayers?.[0]
+      const layer = managed?.layer
+      if (layer?.volumeRenderingMode) {
+        layer.volumeRenderingMode.value = VOLUME_MODE_MAP[mode]
+      }
+    },
+
+    showScreenshotDialog() {
+      viewer.showScreenshotDialog()
+    },
+
+    async captureCanvas(): Promise<Blob | null> {
+      const canvas = viewer.display?.canvas as HTMLCanvasElement | undefined
+      if (!canvas) return null
+      return new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((blob) => resolve(blob), "image/png")
+      })
+    },
+
+    getState(): ViewerSnapshot {
+      return {
+        position: readPosition(),
+        panels: [...currentPanels],
+        contrast: handle.getContrast(),
+        opacity: currentOpacity,
+        volumeMode: currentVolumeMode,
+      }
+    },
+
+    onPositionChange(cb) {
+      positionCallback = cb
+      return () => {
+        positionCallback = null
+      }
     },
 
     dispose() {
-      if (debounceTimer) clearTimeout(debounceTimer)
+      disposed = true
+      positionCallback = null
+      pendingSpatialAxes = null
+      viewer.position.changed.remove(onNgPositionChanged)
+      viewer.coordinateSpace.changed.remove(applyPendingSpatialAxes)
       viewer.dispose()
     },
   }
+
+  return handle
 }

@@ -209,10 +209,84 @@ Post-implementation review identified and fixed:
 - Edges render from persisted `inputs` references. Edge creation/deletion syncs to backend.
 - Basic/Advanced config sections reduce visual noise for non-technical users.
 
-## Known limitations / next steps
+## Phase 2d — SliceVolume Node
 
-### Explorer controls
-The custom contrast/opacity/layout overlay panel was removed during debugging and needs to be restored on top of the working neuroglancer canvas. The viewer abstraction layer (`viewer/` module) is in place but the explorer-view currently bypasses it for direct neuroglancer calls.
+First downstream processing node. Extracts a 2D plane from a 3D volume (or 2D+T from 3D+T), enabling node-to-node data flow on the canvas.
+
+### Backend
+
+- **`nodes/processing/slice_volume.py`** (new) — `SliceVolume` node. Takes an `IMAGE` input (via edge connection), slices along a user-chosen axis (`t`, `z`, `y`, `x`) at a given index. Zarr-native: reads upstream zarr, extracts the slice with numpy indexing, writes a new OME-Zarr with reduced axes. Batch-aware: iterates over batch items internally with progress reporting. Propagates physical scales (drops the sliced axis's scale value). User-friendly errors for invalid axis or out-of-bounds index.
+- **`nodes/processing/__init__.py`** (new) — Exports `NODE_CLASS_MAPPINGS` with `SliceVolume`.
+- **`nodes/__init__.py`** — Registers processing nodes alongside loaders.
+- **`nodes/loaders/load_image.py`** — Added `"scales"` to output_meta in all three load methods (`_load_single`, `_load_time_series`, `_load_batch`) so downstream nodes can propagate correct physical coordinates.
+
+### Frontend
+
+- **`frontend/src/components/node-config-panel.tsx`** — Config panel now skips connectable types (`IMAGE`, `LABELS`, `TABLE`) from rendering as form fields. These inputs are wired exclusively via canvas edges.
+
+### Design decisions
+
+- **Receiver slices, not sender** (ComfyUI pattern). DataLoader outputs full data unchanged. SliceVolume is a separate downstream node that decides what to extract.
+- **No runner changes needed.** Batch handling is node-internal (Option A), avoiding premature engine complexity.
+- **No frontend changes needed for node discovery.** The schema-driven system auto-discovers `SliceVolume` via `/api/node-types`, and `IMAGE` is already in `CONNECTABLE_TYPES`.
+
+### Current state
+
+- DataLoader → SliceVolume pipeline works end-to-end: load 3D+T data, slice at z=17, view 2D+T result in Explorer.
+- SliceVolume appears in the "Add Node" menu, shows input handle (left) for edge connection, and output handle (right) for further downstream nodes.
+- Config panel shows only `axis` and `index` fields — the `volume` input is edge-only, not a confusing text field.
+
+## Phase 2e — Explorer UX: Biologist-Friendly Viewer Controls
+
+Overhauled the Explorer View to hide neuroglancer's complex UI and expose intuitive controls for non-technical biologists. Focused on correct 4D data handling and volume rendering.
+
+### Viewer abstraction (`frontend/src/lib/viewer/`)
+
+- **`types.ts`** — `ViewerHandle` interface: `setSource`, `setDimensionPosition`, `getPosition`, `setPlayback`, `isPlaying`, `setContrast`, `getContrast`, `setOpacity`, `setPanels`, `setVolumeMode`, `showScreenshotDialog`, `captureCanvas`, `getState`, `onPositionChange`, `dispose`. `ViewerSnapshot` captures full state for future agent integration. `VolumeMode` type: `"off" | "on" | "max" | "min"`.
+- **`neuroglancer.ts`** — Full `ViewerHandle` implementation. `makeMinimalViewer` with all UI chrome disabled. `panelsToLayout` maps panel combinations to NG layout strings (`"xy"`, `"xy-3d"`, `"4panel"`, etc.) with `"4panel"` fallback for unsupported combos. Position change notifications throttled via `requestAnimationFrame`.
+
+### 4D display dimension fix
+
+For 4D data `[t,z,y,x]`, neuroglancer defaults display dimensions to `[t,z,y]` (first 3), treating time as a spatial axis. Fixed with a deferred correction pattern:
+
+- `setSource` stores desired spatial axes in `pendingSpatialAxes`
+- `coordinateSpace.changed` listener fires when data loads and coordinate space is populated
+- Calls `viewer.displayDimensions.restoreState(["z","y","x"])` to correct the mapping
+- Calls `viewer.projectionScale.reset()` to recalculate perspective zoom for spatial scale (initial zoom computed for time-scale was 2^32 vs correct ~1024)
+- Toggles `volumeRenderingMode` OFF→MAX to force volume render layer to recompute sources with corrected display dimensions
+
+### Volume rendering
+
+- MIP (maximum intensity projection) enabled by default for 3D+ data
+- Box icon toggle in toolbar switches between `"max"` and `"off"` modes
+- Volume mode persisted in explorer store and synced to viewer
+
+### Explorer controls (`frontend/src/components/explorer-view.tsx`)
+
+- **Panel toggle bar** — XY/XZ/YZ/3D buttons, each toggleable. Only Z-dependent panels shown when data has Z axis.
+- **Contrast popover** — Dual-handle slider with dtype-aware range (uint8: 0–255, float32: 0–1).
+- **Dimension sliders** — Z and T sliders with current/max readout. T slider includes play/pause button for time-series playback. NG position updates debounced (120ms) to avoid flooding chunk requests during scrubbing.
+- **Screenshot button** — Triggers neuroglancer's built-in screenshot dialog.
+- **Info bar** — Axes × shape, dtype, voxel sizes.
+
+### CSS overrides (`frontend/src/index.css`)
+
+`makeMinimalViewer` doesn't hide all native UI. Added CSS to hide remaining elements:
+```css
+.neuroglancer-data-panel-layout-controls,
+.neuroglancer-display-dimensions-widget {
+  display: none !important;
+}
+```
+
+### Current state
+
+- 3D data: XY + 3D perspective with volume rendering (MIP point cloud). Z slider navigates slices.
+- 4D data: Same view with additional T slider and play/pause. Display dimensions correctly set to [z,y,x], time navigable via slider.
+- Panel toggles, contrast, volume rendering toggle, and screenshot all functional.
+- All controls exposed via `ViewerHandle` interface for future agent integration.
+
+## Known limitations / next steps
 
 ### shadcn resizable wrapper outdated
 The shadcn `resizable.tsx` component was generated for `react-resizable-panels` v2 API but v4 is installed. The workspace bypasses the wrapper and imports directly from `react-resizable-panels`. The shadcn wrapper should either be updated to match v4 or removed.
