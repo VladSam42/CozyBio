@@ -105,7 +105,7 @@ def ensure_project(
         raise FileExistsError(f"Project already exists: {project_id}")
 
     root.mkdir(parents=True)
-    for sub in ("data", "nodes", "outputs"):
+    for sub in ("pool", "nodes", "outputs"):
         (root / sub).mkdir()
 
     # Register in the project registry
@@ -150,10 +150,12 @@ def list_projects() -> list[dict[str, Any]]:
 
 
 def get_project(project_id: str) -> dict[str, Any]:
-    """Return project metadata + file listing."""
+    """Return project metadata + pool/output listing."""
+    from backend.pool import list_pool_samples
+
     meta = read_json(project_id, "cozybio.json")
     meta["id"] = project_id
-    meta["data_files"] = list_dir(project_id, "data")
+    meta["pool_samples"] = list_pool_samples(_project_root(project_id))
     meta["outputs"] = list_dir(project_id, "outputs")
     return meta
 

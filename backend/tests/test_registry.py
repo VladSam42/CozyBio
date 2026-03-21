@@ -64,4 +64,4 @@ class TestBuiltinRegistry:
         assert "DataLoader" in registry
         schema = registry.list_schemas()["DataLoader"]
         assert schema["category"] == "loaders"
-        assert "source" in schema["inputs"]["required"]
+        assert "sample_id" in schema["inputs"]["required"]

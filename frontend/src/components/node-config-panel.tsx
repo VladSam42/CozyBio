@@ -1,12 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import {
-  AlertTriangle,
-  ChevronDown,
-  FolderOpen,
-  Loader2,
-  Trash2,
-  X,
-} from "lucide-react"
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { AlertTriangle, ChevronDown, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import {
   AlertDialog,
@@ -32,7 +25,6 @@ import { Switch } from "@/components/ui/switch"
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
-import { browseForPath, inspectPath, type InspectResult } from "@/lib/api"
 
 function StatusLabel({ status }: { status?: NodeStatus }) {
   if (!status || status === "idle") return null
@@ -50,53 +42,6 @@ function StatusLabel({ status }: { status?: NodeStatus }) {
 function Hint({ text }: { text?: string }) {
   if (!text) return null
   return <p className="text-[11px] text-muted-foreground">{text}</p>
-}
-
-function InspectSummary({ result }: { result: InspectResult }) {
-  if (result.type === "file") {
-    return (
-      <div className="rounded-md bg-muted px-3 py-2 text-xs">
-        <p className="font-medium">{result.name}</p>
-        <p className="text-muted-foreground">
-          Shape: {result.shape?.join(" x ")} &middot; {result.dtype}
-        </p>
-        {result.dims && (
-          <p className="text-muted-foreground">Dims: {result.dims.join("")}</p>
-        )}
-      </div>
-    )
-  }
-  const suggestions: string[] = []
-  if ((result.file_count ?? 0) > 1) {
-    suggestions.push(
-      `Time Series (${result.file_count} timepoints, 3D+T)`,
-      `Batch (${result.file_count} separate volumes)`,
-    )
-  }
-  return (
-    <div className="rounded-md bg-muted px-3 py-2 text-xs">
-      <p className="font-medium">
-        {result.file_count} file{(result.file_count ?? 0) !== 1 ? "s" : ""}{" "}
-        found
-      </p>
-      {result.sample && (
-        <p className="text-muted-foreground">
-          Each: {result.sample.shape?.join(" x ")} {result.sample.dtype}
-        </p>
-      )}
-      {result.files && (
-        <p className="truncate text-muted-foreground">
-          {result.files.slice(0, 3).join(", ")}
-          {(result.file_count ?? 0) > 3 && ", ..."}
-        </p>
-      )}
-      {suggestions.length > 0 && (
-        <p className="mt-1 text-muted-foreground">
-          Suggested: {suggestions.join(" or ")}
-        </p>
-      )}
-    </div>
-  )
 }
 
 function isVisible(
@@ -122,10 +67,6 @@ function FieldRenderer({
   value,
   localParams,
   handleChange,
-  handleBrowse,
-  browsing,
-  doInspect,
-  inspectResult,
 }: {
   fieldKey: string
   typeName: string
@@ -133,17 +74,40 @@ function FieldRenderer({
   value: unknown
   localParams: Record<string, unknown>
   handleChange: (key: string, value: unknown) => void
-  handleBrowse: (key: string) => void
-  browsing: boolean
-  doInspect: (path: string) => void
-  inspectResult: InspectResult | null
 }) {
   const label = (opts?.label as string) ?? fieldKey
   const description = opts?.description as string | undefined
   const placeholder = opts?.placeholder as string | undefined
   const visibleWhen = opts?.visible_when as Record<string, unknown> | undefined
+  const poolSamples = useProjectStore((s) => s.poolSamples)
 
   if (!isVisible(visibleWhen, localParams)) return null
+
+  const widget = opts?.widget as string | undefined
+
+  if (widget === "pool_sample") {
+    return (
+      <div className="grid gap-1.5">
+        <Label className="text-xs">{label}</Label>
+        <Select
+          value={(value as string) ?? ""}
+          onValueChange={(v) => handleChange(fieldKey, v)}
+        >
+          <SelectTrigger className="h-8 text-xs">
+            <SelectValue placeholder="Select a sample..." />
+          </SelectTrigger>
+          <SelectContent>
+            {poolSamples.map((s) => (
+              <SelectItem key={s.sample_id} value={s.sample_id}>
+                {s.original_filename}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Hint text={description} />
+      </div>
+    )
+  }
 
   if (typeName === "BOOL") {
     return (
@@ -182,45 +146,6 @@ function FieldRenderer({
           </SelectContent>
         </Select>
         <Hint text={description} />
-      </div>
-    )
-  }
-
-  if (typeName === "PATH") {
-    return (
-      <div className="grid gap-1.5">
-        <Label className="text-xs">{label}</Label>
-        <div className="flex gap-1.5">
-          <Input
-            className="h-8 flex-1 text-xs"
-            placeholder={placeholder ?? "/path/to/data"}
-            value={(value as string) ?? ""}
-            onChange={(e) => handleChange(fieldKey, e.target.value)}
-            onBlur={() => {
-              if (fieldKey === "source" && value) {
-                doInspect(value as string)
-              }
-            }}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1 px-2"
-            disabled={browsing}
-            onClick={() => handleBrowse(fieldKey)}
-          >
-            {browsing ? (
-              <Loader2 className="size-3 animate-spin" />
-            ) : (
-              <FolderOpen className="size-3" />
-            )}
-            Browse
-          </Button>
-        </div>
-        <Hint text={description} />
-        {fieldKey === "source" && inspectResult && (
-          <InspectSummary result={inspectResult} />
-        )}
       </div>
     )
   }
@@ -314,20 +239,15 @@ export function NodeConfigPanel() {
 
   const [localParams, setLocalParams] = useState<Record<string, unknown>>({})
   const [localName, setLocalName] = useState("")
-  const [browsing, setBrowsing] = useState(false)
-  const [inspectResult, setInspectResult] = useState<InspectResult | null>(null)
   const [dirty, setDirty] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
-  const lastInspected = useRef<string | null>(null)
 
   useEffect(() => {
     if (instance) {
       setLocalParams({ ...instance.params })
       setLocalName(instance.name ?? "")
       setDirty(false)
-      setInspectResult(null)
-      lastInspected.current = null
       setShowAdvanced(false)
     }
   }, [instance])
@@ -338,20 +258,6 @@ export function NodeConfigPanel() {
       setDirty(true)
     },
     [],
-  )
-
-  const doInspect = useCallback(
-    async (path: string) => {
-      if (!projectId || !path || path === lastInspected.current) return
-      lastInspected.current = path
-      try {
-        const result = await inspectPath(projectId, path)
-        setInspectResult(result)
-      } catch {
-        setInspectResult(null)
-      }
-    },
-    [projectId],
   )
 
   const handleSave = useCallback(async () => {
@@ -372,22 +278,6 @@ export function NodeConfigPanel() {
     }
   }, [projectId, selectedId, localParams, localName, instance?.params, instance?.name, updateNodeParams, updateNodeName])
 
-  const handleBrowse = useCallback(
-    async (key: string) => {
-      setBrowsing(true)
-      try {
-        const path = await browseForPath("directory")
-        if (path) {
-          handleChange(key, path)
-          if (key === "source") doInspect(path)
-        }
-      } finally {
-        setBrowsing(false)
-      }
-    },
-    [handleChange, doInspect],
-  )
-
   const handleDelete = useCallback(async () => {
     if (!projectId || !selectedId) return
     await removeNode(projectId, selectedId)
@@ -400,7 +290,7 @@ export function NodeConfigPanel() {
   const isUnknown = nodeDiags.some((d) => d.code === "unknown_node_type")
 
   return (
-    <div className="flex max-h-[50%] flex-col overflow-hidden border-t bg-background shadow-lg">
+    <div className="flex h-full flex-col overflow-hidden bg-background">
       <div className="flex h-9 shrink-0 items-center justify-between border-b bg-muted/50 px-3">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium">
@@ -524,10 +414,6 @@ export function NodeConfigPanel() {
                         value={localParams[key]}
                         localParams={localParams}
                         handleChange={handleChange}
-                        handleBrowse={handleBrowse}
-                        browsing={browsing}
-                        doInspect={doInspect}
-                        inspectResult={inspectResult}
                       />
                     ))}
 
@@ -553,10 +439,6 @@ export function NodeConfigPanel() {
                               value={localParams[key]}
                               localParams={localParams}
                               handleChange={handleChange}
-                              handleBrowse={handleBrowse}
-                              browsing={browsing}
-                              doInspect={doInspect}
-                              inspectResult={inspectResult}
                             />
                           ))}
                       </>

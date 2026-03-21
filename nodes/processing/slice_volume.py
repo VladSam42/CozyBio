@@ -74,9 +74,17 @@ class SliceVolume(CozyNode):
     ) -> dict[str, Any]:
         from backend.volume import write_ome_zarr
 
-        axes: list[str] = volume["axes"]
-        shape: list[int] = volume["shape"]
-        scales: list[float] = volume.get("scales", [1.0] * len(axes))
+        axes: list[str] = list(volume["axes"])
+        shape: list[int] = list(volume["shape"])
+        scales: list[float] = list(volume.get("scales", [1.0] * len(axes)))
+        channel: int | None = volume.get("channel")
+
+        # Apply upstream channel selection (zero-copy DataLoader passes channel in reference)
+        if channel is not None and "c" in axes:
+            c_idx = axes.index("c")
+            axes.pop(c_idx)
+            shape.pop(c_idx)
+            scales.pop(c_idx)
 
         if axis not in axes:
             raise ValueError(
@@ -96,9 +104,17 @@ class SliceVolume(CozyNode):
         root = zarr.open_group(store, mode="r")
         arr = root["0"]
 
-        sel: list[int | slice] = [slice(None)] * len(axes)
-        sel[axis_idx] = index
-        # TODO: For very large T, iterate over timepoints to prevent OOM
+        # Build the full Zarr selection, accounting for channel if present
+        src_axes: list[str] = list(volume["axes"])
+        sel: list[int | slice] = [slice(None)] * len(src_axes)
+
+        if channel is not None and "c" in src_axes:
+            sel[src_axes.index("c")] = channel
+
+        # Map the user-requested slice axis to its position in the source array
+        src_axis_idx = src_axes.index(axis)
+        sel[src_axis_idx] = index
+
         data: np.ndarray = arr[tuple(sel)]
 
         new_axes = [a for i, a in enumerate(axes) if i != axis_idx]

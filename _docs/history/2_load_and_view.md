@@ -293,20 +293,4 @@ The shadcn `resizable.tsx` component was generated for `react-resizable-panels` 
 
 ---
 
-## Future phases plan
-
-### Phase 2 — Process your data (Segmentation)
-- `CellposeSegment3D` node definition (runs Cellpose, outputs label mask as OME-Zarr)
-- Segmentation overlay in neuroglancer (label layer with segment coloring)
-
-### Phase 3 — Measure and export (complete MVP User Stories 1 & 2)
-- `MeasureIntensity` node (scikit-image `regionprops` over label mask + second channel → CSV)
-- Results table view in Explorer (data grid for measurements)
-- Object picking (click cell in neuroglancer → highlight row in table)
-- CSV export (download button on table view)
-
-### Phase 4 — Talk to it (Agent integration)
-- deepagents setup with `CozyBioMiddleware` (domain tools: `create_node`, `edit_node`, `delete_node`, `list_nodes`, `read_status`)
-- Chat endpoint (`POST /api/agent/chat`) streaming via WebSocket
-- Chat UI wiring (Chat Panel → agent, show tool calls as structured messages)
-- System prompt injection (available node types + current project state)
+# What's next:

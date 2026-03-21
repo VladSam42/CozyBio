@@ -1,4 +1,4 @@
-import type { Project } from "@/stores/project"
+import type { Project, PoolSample } from "@/stores/project"
 
 export async function fetchHealth(): Promise<boolean> {
   try {
@@ -226,6 +226,124 @@ export async function inspectPath(
     throw new Error(err.detail || "Inspect failed")
   }
   return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Pool
+// ---------------------------------------------------------------------------
+
+export interface PoolFolder {
+  id: string
+  name: string
+}
+
+export interface PoolData {
+  samples: PoolSample[]
+  folders: PoolFolder[]
+  assignments: Record<string, string>
+}
+
+export async function fetchPool(projectId: string): Promise<PoolData> {
+  const res = await fetch(`/api/projects/${projectId}/pool`)
+  if (!res.ok) throw new Error("Failed to fetch pool")
+  return res.json()
+}
+
+export async function fetchPoolSamples(
+  projectId: string,
+): Promise<PoolSample[]> {
+  const data = await fetchPool(projectId)
+  return data.samples
+}
+
+export async function importPoolFile(
+  projectId: string,
+  file: File,
+): Promise<PoolSample> {
+  const form = new FormData()
+  form.append("file", file)
+  const res = await fetch(`/api/projects/${projectId}/pool/import`, {
+    method: "POST",
+    body: form,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Import failed")
+  }
+  return res.json()
+}
+
+export async function deletePoolSample(
+  projectId: string,
+  sampleId: string,
+): Promise<void> {
+  const res = await fetch(`/api/projects/${projectId}/pool/${sampleId}`, {
+    method: "DELETE",
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to delete sample")
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pool folders
+// ---------------------------------------------------------------------------
+
+export async function createPoolFolder(
+  projectId: string,
+  name: string,
+): Promise<PoolFolder> {
+  const res = await fetch(`/api/projects/${projectId}/pool/folders`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  })
+  if (!res.ok) throw new Error("Failed to create folder")
+  return res.json()
+}
+
+export async function renamePoolFolder(
+  projectId: string,
+  folderId: string,
+  name: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/pool/folders/${folderId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    },
+  )
+  if (!res.ok) throw new Error("Failed to rename folder")
+}
+
+export async function deletePoolFolder(
+  projectId: string,
+  folderId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/pool/folders/${folderId}`,
+    { method: "DELETE" },
+  )
+  if (!res.ok) throw new Error("Failed to delete folder")
+}
+
+export async function moveSampleToFolder(
+  projectId: string,
+  sampleId: string,
+  folderId: string | null,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/pool/${sampleId}/folder`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_id: folderId }),
+    },
+  )
+  if (!res.ok) throw new Error("Failed to move sample")
 }
 
 // ---------------------------------------------------------------------------

@@ -102,8 +102,13 @@ def run_graph(
         new_key = _cache_key(inst, upstream_keys, extra)
 
         out_dir = project_root / "outputs" / nid
-        has_output = (out_dir / "data.zarr").exists() or (out_dir / "batch").exists()
-        if inst.get("cache_key") == new_key and inst.get("output_meta") and has_output:
+        meta = inst.get("output_meta")
+        has_output = (
+            (out_dir / "data.zarr").exists()
+            or (out_dir / "batch").exists()
+            or (meta and "zarr_path" in meta and Path(meta["zarr_path"]).exists())
+        )
+        if inst.get("cache_key") == new_key and meta and has_output:
             outputs[nid] = (inst["output_meta"],)
             upstream_keys[nid] = new_key
             if send_event:

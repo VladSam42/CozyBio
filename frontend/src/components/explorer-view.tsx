@@ -8,11 +8,9 @@ import {
   Play,
   SunMedium,
 } from "lucide-react"
-import { useGraphStore, type NodeStatus } from "@/stores/graph"
-import { useExplorerStore } from "@/stores/explorer"
+import { useViewerStore, type ViewSpec } from "@/stores/viewer"
 import { useProjectStore } from "@/stores/project"
 import { createViewer, type ViewerHandle, type PanelId } from "@/lib/viewer"
-import type { NodeTypeSchema, NodeInstance, NodeOutputInfo } from "@/lib/api"
 import { dtypeRange } from "@/lib/dtype"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
@@ -26,43 +24,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-
-function isNodeViewable(
-  nodeId: string,
-  nodeInstances: Record<string, NodeInstance>,
-  nodeSchemas: Record<string, NodeTypeSchema>,
-): boolean {
-  const instance = nodeInstances[nodeId]
-  if (!instance) return false
-  const schema = nodeSchemas[instance.type]
-  return schema?.outputs.some((t) => t === "IMAGE" || t === "LABELS") ?? false
-}
-
-// ---------------------------------------------------------------------------
-// Prefetch adjacent time-frame chunks so they're in browser cache when NG needs them
-// ---------------------------------------------------------------------------
-
-function prefetchTimeChunks(zarrUrl: string, info: NodeOutputInfo, targetT: number) {
-  const tIdx = info.axes.indexOf("t")
-  if (tIdx < 0 || !info.chunks?.length) return
-  if (targetT < 0 || targetT >= info.shape[tIdx]) return
-
-  const tChunk = Math.floor(targetT / info.chunks[tIdx])
-  const dimCounts = info.shape.map((s, i) => Math.ceil(s / info.chunks[i]))
-
-  const idx = new Array<number>(info.shape.length)
-  idx[tIdx] = tChunk
-
-  function walk(d: number) {
-    if (d === info.shape.length) {
-      fetch(`${zarrUrl}/0/${idx.join(".")}`, { priority: "low" } as RequestInit).catch(() => {})
-      return
-    }
-    if (d === tIdx) { walk(d + 1); return }
-    for (let c = 0; c < dimCounts[d]; c++) { idx[d] = c; walk(d + 1) }
-  }
-  walk(0)
-}
 
 // ---------------------------------------------------------------------------
 // Panel toggle bar
@@ -200,21 +161,22 @@ function DimensionSlider({
 // Info bar
 // ---------------------------------------------------------------------------
 
-function InfoBar({ outputInfo }: { outputInfo: NodeOutputInfo }) {
-  const dims = outputInfo.axes
-    .map((a, i) => `${a}: ${outputInfo.shape[i]}`)
+function InfoBar({ meta }: { meta: NonNullable<ViewSpec["meta"]> }) {
+  const dims = meta.axes
+    .map((a, i) => `${a}: ${meta.shape[i]}`)
     .join(" \u00d7 ")
 
-  const voxel = outputInfo.axes
-    .filter((a) => outputInfo.pixel_sizes[a] != null && a !== "t")
-    .map((a) => `${a}=${outputInfo.pixel_sizes[a]!.toFixed(2)}\u00b5m`)
+  const voxel = meta.axes
+    .map((a, i) => ({ a, s: meta.pixel_sizes[i] }))
+    .filter(({ a }) => a !== "t" && a !== "c")
+    .map(({ a, s }) => `${a}=${s?.toFixed(2)}\u00b5m`)
     .join(" ")
 
   return (
     <div className="flex items-center gap-3 border-t bg-background/80 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
       <span>{dims}</span>
       <span>&middot;</span>
-      <span>{outputInfo.dtype}</span>
+      <span>{meta.dtype}</span>
       {voxel && (
         <>
           <span>&middot;</span>
@@ -231,51 +193,34 @@ function InfoBar({ outputInfo }: { outputInfo: NodeOutputInfo }) {
 
 export function ExplorerView() {
   const projectId = useProjectStore((s) => s.currentProject?.id)
-  const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
-  const nodeStatuses = useGraphStore((s) => s.nodeStatuses)
-  const nodeInstances = useGraphStore((s) => s.nodeInstances)
-  const nodeSchemas = useGraphStore((s) => s.nodeSchemas)
 
-  const activeTab = useExplorerStore((s) => s.activeTab)
-  const viewingNodeId = useExplorerStore((s) => s.viewingNodeId)
-  const outputInfo = useExplorerStore((s) => s.outputInfo)
-  const loading = useExplorerStore((s) => s.loading)
-  const error = useExplorerStore((s) => s.error)
-  const loadNodeOutput = useExplorerStore((s) => s.loadNodeOutput)
-  const activePanels = useExplorerStore((s) => s.activePanels)
-  const contrastMin = useExplorerStore((s) => s.contrastMin)
-  const contrastMax = useExplorerStore((s) => s.contrastMax)
-  const position = useExplorerStore((s) => s.position)
-  const playing = useExplorerStore((s) => s.playing)
-  const volumeMode = useExplorerStore((s) => s.volumeMode)
-  const togglePanel = useExplorerStore((s) => s.togglePanel)
-  const setContrast = useExplorerStore((s) => s.setContrast)
-  const setVolumeMode = useExplorerStore((s) => s.setVolumeMode)
+  const viewSpec = useViewerStore((s) => s.viewSpec)
+  const loading = useViewerStore((s) => s.loading)
+  const error = useViewerStore((s) => s.error)
+  const activePanels = useViewerStore((s) => s.activePanels)
+  const contrastMin = useViewerStore((s) => s.contrastMin)
+  const contrastMax = useViewerStore((s) => s.contrastMax)
+  const position = useViewerStore((s) => s.position)
+  const playing = useViewerStore((s) => s.playing)
+  const volumeMode = useViewerStore((s) => s.volumeMode)
+  const togglePanel = useViewerStore((s) => s.togglePanel)
+  const setContrast = useViewerStore((s) => s.setContrast)
+  const setVolumeMode = useViewerStore((s) => s.setVolumeMode)
 
   const outerRef = useRef<HTMLDivElement>(null)
   const handleRef = useRef<ViewerHandle | null>(null)
-  const zarrUrlRef = useRef<string>("")
 
-  // Auto-load output when the selected node changes and is viewable
-  useEffect(() => {
-    if (activeTab !== "explorer") return
-    if (!selectedNodeId || !projectId) return
-    if (!isNodeViewable(selectedNodeId, nodeInstances, nodeSchemas)) return
-    const status = nodeStatuses[selectedNodeId]
-    if (status !== "complete" && status !== "cached") return
-    if (selectedNodeId === viewingNodeId) return
-    loadNodeOutput(projectId, selectedNodeId)
-  }, [activeTab, selectedNodeId, nodeStatuses, nodeInstances, nodeSchemas, projectId, viewingNodeId, loadNodeOutput])
+  const meta = viewSpec?.meta
+  const isActive = !!(viewSpec && viewSpec.layers.length > 0)
 
-  // Viewer lifecycle — create / tear down when data changes
+  // Viewer lifecycle — create / tear down when viewSpec changes
   useEffect(() => {
     const container = outerRef.current
-    if (!container || !viewingNodeId || !projectId) return
-    const info = useExplorerStore.getState().outputInfo
-    if (!info) return
+    if (!container || !viewSpec || !projectId) return
+    const layer = viewSpec.layers[0]
+    if (!layer) return
 
-    const zarrUrl = `${window.location.origin}/api/zarr/${projectId}/${viewingNodeId}/data.zarr`
-    zarrUrlRef.current = zarrUrl
+    const zarrUrl = `${window.location.origin}${layer.url}`
 
     const ngContainer = document.createElement("div")
     ngContainer.style.width = "100%"
@@ -286,14 +231,13 @@ export function ExplorerView() {
     handleRef.current = handle
 
     const unsub = handle.onPositionChange((pos) => {
-      useExplorerStore.getState().setPosition(pos)
+      useViewerStore.getState().setPosition(pos)
     })
 
-    const spatialAxes = info.axes.filter((a) => a === "x" || a === "y" || a === "z")
+    const spatialAxes = meta?.axes.filter((a) => a === "x" || a === "y" || a === "z") ?? ["x", "y"]
     handle.setSource(zarrUrl, spatialAxes)
 
-    // Apply initial store state
-    const st = useExplorerStore.getState()
+    const st = useViewerStore.getState()
     handle.setPanels(st.activePanels)
 
     return () => {
@@ -303,7 +247,7 @@ export function ExplorerView() {
       handle.dispose()
       while (container.firstChild) container.removeChild(container.firstChild)
     }
-  }, [viewingNodeId, projectId])
+  }, [viewSpec, projectId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync panel changes → viewer
   useEffect(() => {
@@ -328,17 +272,10 @@ export function ExplorerView() {
   const dimDebounceRef = useRef<ReturnType<typeof setTimeout>>()
   const handleDimChange = useCallback(
     (dim: string, value: number) => {
-      useExplorerStore.getState().setDimensionPosition(dim, value)
+      useViewerStore.getState().setDimensionPosition(dim, value)
       clearTimeout(dimDebounceRef.current)
       dimDebounceRef.current = setTimeout(() => {
         handleRef.current?.setDimensionPosition(dim, value)
-        if (dim === "t") {
-          const info = useExplorerStore.getState().outputInfo
-          if (info && zarrUrlRef.current) {
-            prefetchTimeChunks(zarrUrlRef.current, info, value + 1)
-            prefetchTimeChunks(zarrUrlRef.current, info, value - 1)
-          }
-        }
       }, 120)
     },
     [],
@@ -349,45 +286,21 @@ export function ExplorerView() {
   }, [])
 
   const handleTogglePlayback = useCallback(() => {
-    useExplorerStore.getState().togglePlayback()
+    useViewerStore.getState().togglePlayback()
   }, [])
 
-  // Derived view info
-  const isActive = !!(outputInfo && viewingNodeId)
-  const hasZ = outputInfo?.axes.includes("z") ?? false
-  const hasT = outputInfo?.axes.includes("t") ?? false
-  const zIdx = outputInfo?.axes.indexOf("z") ?? -1
-  const tIdx = outputInfo?.axes.indexOf("t") ?? -1
-  const zMax = zIdx >= 0 ? (outputInfo!.shape[zIdx] - 1) : 0
-  const tMax = tIdx >= 0 ? (outputInfo!.shape[tIdx] - 1) : 0
-
-  // Empty / loading state
-  let emptyMessage: string | null = null
-  let showLoading = false
-
-  if (loading) {
-    showLoading = true
-  } else if (error) {
-    emptyMessage = error
-  } else if (!selectedNodeId) {
-    emptyMessage = "Select a completed node on the Canvas to view its output."
-  } else if (!isNodeViewable(selectedNodeId, nodeInstances, nodeSchemas)) {
-    emptyMessage = "This node does not produce viewable output."
-  } else {
-    const status: NodeStatus | undefined = nodeStatuses[selectedNodeId]
-    if (!status || status === "idle") {
-      emptyMessage = "Run the graph to generate output for this node."
-    } else if (status === "running") {
-      showLoading = true
-    } else if (status === "error") {
-      emptyMessage = "Node execution failed — check the Canvas for details."
-    }
-  }
+  // Derived
+  const hasZ = meta?.axes.includes("z") ?? false
+  const hasT = meta?.axes.includes("t") ?? false
+  const zIdx = meta?.axes.indexOf("z") ?? -1
+  const tIdx = meta?.axes.indexOf("t") ?? -1
+  const zMax = zIdx >= 0 ? (meta!.shape[zIdx] - 1) : 0
+  const tMax = tIdx >= 0 ? (meta!.shape[tIdx] - 1) : 0
 
   return (
-    <div className="relative flex flex-1 flex-col">
+    <div className="relative flex h-full flex-col">
       {/* Toolbar */}
-      {isActive && outputInfo && (
+      {isActive && meta && (
         <div className="flex shrink-0 items-center justify-between border-b px-2 py-1">
           <PanelToggleBar
             activePanels={activePanels}
@@ -415,7 +328,7 @@ export function ExplorerView() {
             <ContrastPopover
               contrastMin={contrastMin}
               contrastMax={contrastMax}
-              dtype={outputInfo.dtype}
+              dtype={meta.dtype}
               onChange={setContrast}
             />
             <Tooltip>
@@ -441,18 +354,18 @@ export function ExplorerView() {
           ref={outerRef}
           className={isActive ? "absolute inset-0 overflow-hidden" : "hidden"}
         />
-        {showLoading && (
+        {loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Loader2 className="size-8 animate-spin opacity-40" />
-            <p className="text-sm">
-              {loading ? "Loading output..." : "Processing..."}
-            </p>
+            <p className="text-sm">Loading...</p>
           </div>
         )}
-        {emptyMessage && !showLoading && (
+        {!isActive && !loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Microscope className="size-10 opacity-40" />
-            <p className="max-w-xs text-center text-sm">{emptyMessage}</p>
+            <p className="max-w-xs text-center text-sm">
+              {error || "Click a sample or view a node output to preview here."}
+            </p>
           </div>
         )}
       </div>
@@ -494,7 +407,7 @@ export function ExplorerView() {
       )}
 
       {/* Info bar */}
-      {isActive && outputInfo && <InfoBar outputInfo={outputInfo} />}
+      {isActive && meta && <InfoBar meta={meta} />}
     </div>
   )
 }

@@ -70,8 +70,10 @@ class TestConvertToZarr:
 class TestLoadVolume:
     def test_end_to_end(self, projects_root: Path) -> None:
         ensure_project("p1", "Test")
+        data_dir = projects_root / "p1" / "data"
+        data_dir.mkdir(exist_ok=True)
         vol = np.random.randint(0, 255, (8, 32, 32), dtype="uint8")
-        tif_path = projects_root / "p1" / "data" / "stack.tif"
+        tif_path = data_dir / "stack.tif"
         tifffile.imwrite(str(tif_path), vol)
 
         meta = load_volume("p1", "data/stack.tif")

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react"
 import { fetchHealth } from "@/lib/api"
 import { useConnectionStore } from "@/stores/connection"
 import { useGraphStore } from "@/stores/graph"
+import { useProjectStore } from "@/stores/project"
 
 const HEALTH_INTERVAL = 5_000
 const WS_RECONNECT_BASE = 1_000
@@ -45,6 +46,24 @@ export function useBackend() {
         try {
           const data = JSON.parse(event.data)
           useGraphStore.getState().handleWsEvent(data)
+
+          const type = data.type as string
+          const ps = useProjectStore.getState()
+          if (type === "pool_import_progress") {
+            const step = data.step as string
+            ps.setImportStatus(
+              data.sample_id as string,
+              step === "converting" || step === "thumbnail" ? "converting" : "uploading",
+            )
+          } else if (type === "pool_import_complete") {
+            const sample = data.sample as { sample_id: string } | undefined
+            if (sample) ps.setImportStatus(sample.sample_id, "ready")
+            const pid = data.project_id as string | undefined
+            if (pid) ps.fetchPool(pid)
+          } else if (type === "pool_import_error") {
+            const fn = data.filename as string | undefined
+            if (fn) ps.setImportStatus(fn, "error")
+          }
         } catch {
           // Ignore malformed messages
         }

@@ -12,7 +12,8 @@ import {
 } from "@/lib/api"
 import { toast } from "sonner"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
-import { useExplorerStore } from "@/stores/explorer"
+import { useViewerStore } from "@/stores/viewer"
+import { buildNodeViewSpec } from "@/lib/view-spec"
 import { useProjectStore } from "@/stores/project"
 
 export type NodeStatus = "idle" | "running" | "complete" | "cached" | "error"
@@ -304,9 +305,19 @@ export const useGraphStore = create<GraphState>((set, get) => ({
             nodeProgress: omit(s.nodeProgress, nodeId),
           }))
 
-          const explorer = useExplorerStore.getState()
-          if (nodeId === explorer.viewingNodeId && event.project_id) {
-            explorer.loadNodeOutput(event.project_id as string, nodeId)
+          // If this node is currently being viewed, refresh the view spec
+          const viewer = useViewerStore.getState()
+          const viewingUrl = viewer.viewSpec?.layers[0]?.url
+          if (viewingUrl?.includes(nodeId) && event.project_id) {
+            const projectId = event.project_id as string
+            import("@/lib/api").then(({ fetchNodeOutput }) => {
+              fetchNodeOutput(projectId, nodeId).then((info) => {
+                const meta = get().nodeInstances[nodeId]?.output_meta
+                useViewerStore.getState().setViewSpec(
+                  buildNodeViewSpec(projectId, nodeId, info, meta),
+                )
+              }).catch(() => {})
+            })
           }
         }
         break

@@ -21,7 +21,7 @@ Single-page React app built with Vite. Separation of concerns via layers:
 
 ```
 /                   → StartScreen (project list + create wizard)
-/projects/:id       → Workspace (3-panel layout: project sidebar | explorer/graph | chat)
+/projects/:id       → Workspace (3-column layout: project tree | viewer + graph | node config; chat as Sheet drawer)
 ```
 
 Use `useNavigate()` for programmatic navigation, `useParams()` to read `:id`. The workspace loads the project from the URL param on mount — project state is derived from the URL, not the other way around.
@@ -36,11 +36,12 @@ src/
 ├── components/
 │   ├── ui/              # shadcn primitives (do not edit manually)
 │   ├── start-screen.tsx # Landing page with project list + create wizard
-│   ├── workspace.tsx    # 3-panel layout (wraps explorer, graph, chat, project panel)
-│   ├── explorer-view.tsx
+│   ├── workspace.tsx    # 3-column layout: tree | viewer+graph | config; Sheet chat
+│   ├── project-tree.tsx # Left panel: pool samples, import, drag-and-drop
+│   ├── explorer-view.tsx # Neuroglancer viewer, driven by ViewerStore
 │   ├── graph-view.tsx
-│   ├── chat-panel.tsx
-│   └── project-panel.tsx
+│   ├── node-config-panel.tsx
+│   └── chat-panel.tsx
 ├── hooks/               # Custom hooks (use-backend, use-*)
 ├── stores/              # Zustand stores (connection, project, etc.)
 ├── lib/                 # api.ts, utils.ts, pure helpers

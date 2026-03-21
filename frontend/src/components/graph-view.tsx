@@ -52,8 +52,10 @@ import {
 } from "@/components/ui/popover"
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
-import { useExplorerStore } from "@/stores/explorer"
+import { useViewerStore } from "@/stores/viewer"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
+import { fetchNodeOutput } from "@/lib/api"
+import { buildNodeViewSpec } from "@/lib/view-spec"
 
 const CONNECTABLE_TYPES = new Set(["IMAGE", "LABELS", "TABLE"])
 
@@ -82,8 +84,6 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
   const rerunNode = useGraphStore((s) => s.rerunNode)
   const running = useGraphStore((s) => s.running)
   const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
-  const loadNodeOutput = useExplorerStore((s) => s.loadNodeOutput)
-  const setActiveTab = useExplorerStore((s) => s.setActiveTab)
   const allDiags = useDiagnosticsStore((s) => s.items)
   const diags = useMemo(
     () => allDiags.filter((d) => d.nodeId === id),
@@ -106,12 +106,16 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
     )
   const hasOutputs = schema && schema.outputs.length > 0
 
-  const handleView = () => {
-    if (projectId) {
-      setSelectedNode(id)
-      loadNodeOutput(projectId, id)
-      setActiveTab("explorer")
-    }
+  const handleView = async () => {
+    if (!projectId) return
+    setSelectedNode(id)
+    try {
+      const info = await fetchNodeOutput(projectId, id)
+      const meta = useGraphStore.getState().nodeInstances[id]?.output_meta
+      useViewerStore.getState().setViewSpec(
+        buildNodeViewSpec(projectId, id, info, meta),
+      )
+    } catch { /* node may not have output yet */ }
   }
 
   const borderClass = isUnknown
@@ -409,7 +413,7 @@ export function GraphView() {
   )
 
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="relative h-full">
       <ReactFlow
         nodes={nodes}
         edges={edges}

@@ -1,14 +1,23 @@
 import { create } from "zustand"
-import { fetchNodeOutput, type NodeOutputInfo } from "@/lib/api"
 import type { PanelId, VolumeMode } from "@/lib/viewer"
 import { dtypeRange } from "@/lib/dtype"
 
-export type WorkspaceTab = "canvas" | "explorer"
+export interface ViewSpec {
+  layers: Array<{
+    name: string
+    url: string
+    type: "image" | "labels"
+  }>
+  meta?: {
+    axes: string[]
+    shape: number[]
+    dtype: string
+    pixel_sizes: number[]
+  }
+}
 
-interface ExplorerState {
-  activeTab: WorkspaceTab
-  viewingNodeId: string | null
-  outputInfo: NodeOutputInfo | null
+interface ViewerState {
+  viewSpec: ViewSpec | null
   loading: boolean
   error: string | null
 
@@ -16,13 +25,11 @@ interface ExplorerState {
   contrastMin: number
   contrastMax: number
   opacity: number
-
+  volumeMode: VolumeMode
   position: Record<string, number>
   playing: boolean
-  volumeMode: VolumeMode
 
-  setActiveTab: (tab: WorkspaceTab) => void
-  loadNodeOutput: (projectId: string, nodeId: string) => Promise<void>
+  setViewSpec: (spec: ViewSpec | null) => void
   setContrast: (min: number, max: number) => void
   setOpacity: (opacity: number) => void
   togglePanel: (panel: PanelId) => void
@@ -31,13 +38,11 @@ interface ExplorerState {
   setDimensionPosition: (dim: string, value: number) => void
   togglePlayback: () => void
   setVolumeMode: (mode: VolumeMode) => void
-  clear: () => void
+  reset: () => void
 }
 
-export const useExplorerStore = create<ExplorerState>((set, get) => ({
-  activeTab: "canvas",
-  viewingNodeId: null,
-  outputInfo: null,
+export const useViewerStore = create<ViewerState>((set, get) => ({
+  viewSpec: null,
   loading: false,
   error: null,
 
@@ -45,35 +50,28 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   contrastMin: 0,
   contrastMax: 255,
   opacity: 1,
-
+  volumeMode: "max",
   position: {},
   playing: false,
-  volumeMode: "max",
 
-  setActiveTab: (tab) => set({ activeTab: tab }),
-
-  async loadNodeOutput(projectId, nodeId) {
-    if (get().loading) return
-    set({ loading: true, error: null })
-    try {
-      const info = await fetchNodeOutput(projectId, nodeId)
-      const hasZ = info.axes.includes("z")
-      const [cMin, cMax] = dtypeRange(info.dtype)
-      set({
-        viewingNodeId: nodeId,
-        outputInfo: info,
-        activePanels: new Set<PanelId>(hasZ ? ["xy", "3d"] : ["xy"]),
-        contrastMin: cMin,
-        contrastMax: cMax,
-        opacity: 1,
-        position: {},
-        playing: false,
-        volumeMode: "max",
-        loading: false,
-      })
-    } catch (e) {
-      set({ loading: false, error: e instanceof Error ? e.message : "Unknown error" })
+  setViewSpec(spec) {
+    if (!spec) {
+      set({ viewSpec: null, error: null, position: {}, playing: false })
+      return
     }
+    const hasZ = spec.meta?.axes.includes("z") ?? false
+    const [cMin, cMax] = spec.meta ? dtypeRange(spec.meta.dtype) : [0, 255]
+    set({
+      viewSpec: spec,
+      error: null,
+      activePanels: new Set<PanelId>(hasZ ? ["xy", "3d"] : ["xy"]),
+      contrastMin: cMin,
+      contrastMax: cMax,
+      opacity: 1,
+      position: {},
+      playing: false,
+      volumeMode: "max",
+    })
   },
 
   setContrast: (min, max) => set({ contrastMin: min, contrastMax: max }),
@@ -92,21 +90,15 @@ export const useExplorerStore = create<ExplorerState>((set, get) => ({
   },
 
   setActivePanels: (panels) => set({ activePanels: new Set(panels) }),
-
   setPosition: (pos) => set({ position: pos }),
-
-  setDimensionPosition(dim, value) {
-    set((s) => ({ position: { ...s.position, [dim]: value } }))
-  },
-
+  setDimensionPosition: (dim, value) =>
+    set((s) => ({ position: { ...s.position, [dim]: value } })),
   togglePlayback: () => set((s) => ({ playing: !s.playing })),
-
   setVolumeMode: (mode) => set({ volumeMode: mode }),
 
-  clear: () =>
+  reset: () =>
     set({
-      viewingNodeId: null,
-      outputInfo: null,
+      viewSpec: null,
       error: null,
       position: {},
       playing: false,

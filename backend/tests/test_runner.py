@@ -19,7 +19,7 @@ class AddOne(CozyNode):
     FUNCTION = "run"
     CATEGORY = "test"
 
-    def run(self, value, *, project_root, node_id):
+    def run(self, value, *, project_root, node_id, **_):
         return (value + 1,)
 
 
@@ -29,7 +29,7 @@ class FailNode(CozyNode):
     FUNCTION = "run"
     CATEGORY = "test"
 
-    def run(self, *, project_root, node_id):
+    def run(self, *, project_root, node_id, **_):
         raise RuntimeError("intentional failure")
 
 
@@ -76,15 +76,12 @@ class TestRunGraph:
             "inputs": {},
         })
 
-        events = []
-        statuses = run_graph("test", registry, send_event=events.append)
+        events: list[dict] = []
+        run_graph("test", registry, send_event=events.append)
 
-        assert statuses["n1"]["status"] == "complete"
+        node = storage.read_node("test", "n1")
+        assert node["status"] == "complete"
         assert any(e["type"] == "node_executing" for e in events)
-        assert any(e["type"] == "execution_complete" for e in events)
-
-        status_file = projects_root / "test" / "status.json"
-        assert status_file.exists()
 
     def test_error_handling(self, projects_root, registry):
         from backend import storage
@@ -96,15 +93,15 @@ class TestRunGraph:
             "inputs": {},
         })
 
-        events = []
-        statuses = run_graph("err", registry, send_event=events.append)
+        events: list[dict] = []
+        run_graph("err", registry, send_event=events.append)
 
-        assert statuses["f1"]["status"] == "error"
-        assert "intentional" in statuses["f1"]["error"]
+        node = storage.read_node("err", "f1")
+        assert node["status"] == "error"
+        assert "intentional" in node["error"]
         assert any(e["type"] == "execution_error" for e in events)
 
     def test_empty_graph(self, projects_root, registry):
         from backend import storage
         storage.ensure_project("empty", "Empty")
-        statuses = run_graph("empty", registry)
-        assert statuses == {}
+        run_graph("empty", registry)

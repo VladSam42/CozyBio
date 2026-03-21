@@ -1,34 +1,36 @@
-import { useEffect, useState } from "react"
-import { useParams, useNavigate } from "react-router"
+import { useCallback, useEffect, useState } from "react"
+import { useParams, useNavigate, Link } from "react-router"
 import {
   AlertTriangle,
   Dna,
-  FolderOpen,
-  Home,
+  Eye,
+  FolderTree,
   Loader2,
-  PanelRight,
+  MessageSquare,
   Play,
+  Settings2,
+  Table2,
+  Workflow,
 } from "lucide-react"
 import { toast } from "sonner"
 import {
   Group as PanelGroup,
   Panel,
   Separator as PanelSeparator,
-  useDefaultLayout,
   usePanelRef,
-  type PanelSize,
 } from "react-resizable-panels"
 import { useBackend } from "@/hooks/use-backend"
 import { useConnectionStore } from "@/stores/connection"
 import { useProjectStore } from "@/stores/project"
 import { useGraphStore } from "@/stores/graph"
-import { useExplorerStore } from "@/stores/explorer"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
-import { fetchProject, openProjectFolder } from "@/lib/api"
+import { fetchProject } from "@/lib/api"
 import { ExplorerView } from "@/components/explorer-view"
 import { GraphView } from "@/components/graph-view"
 import { ChatPanel } from "@/components/chat-panel"
 import { NodeConfigPanel } from "@/components/node-config-panel"
+import { MasterTree } from "@/components/project-tree"
+import { SamplesPanel } from "@/components/samples-panel"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -41,27 +43,67 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 
-function ConnectionDot() {
-  const http = useConnectionStore((s) => s.httpOk)
-  const ws = useConnectionStore((s) => s.wsOk)
-  const ok = http && ws
+// ---------------------------------------------------------------------------
+// Toggle button for the header bar
+// ---------------------------------------------------------------------------
+
+function ToggleButton({
+  active,
+  onClick,
+  icon: Icon,
+  label,
+}: {
+  active: boolean
+  onClick: () => void
+  icon: React.ElementType
+  label: string
+}) {
   return (
-    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-      <span
-        className={`inline-block size-2 rounded-full ${ok ? "bg-emerald-500" : "bg-red-500"}`}
-      />
-      {ok ? "Connected" : "Disconnected"}
-    </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          onClick={onClick}
+          className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+            active
+              ? "bg-muted text-foreground"
+              : "text-muted-foreground/60 hover:text-muted-foreground"
+          }`}
+        >
+          <Icon className="size-3.5" />
+          {label}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{active ? `Hide ${label}` : `Show ${label}`}</TooltipContent>
+    </Tooltip>
   )
 }
+
+// ---------------------------------------------------------------------------
+// Diagnostics badge (also surfaces connection status)
+// ---------------------------------------------------------------------------
 
 function DiagnosticsBadge() {
   const items = useDiagnosticsStore((s) => s.items)
   const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
-  const setActiveTab = useExplorerStore((s) => s.setActiveTab)
+  const httpOk = useConnectionStore((s) => s.httpOk)
+  const wsOk = useConnectionStore((s) => s.wsOk)
+  const connected = httpOk && wsOk
 
-  const errorCount = items.filter((d) => d.severity === "error").length
-  const warningCount = items.filter((d) => d.severity === "warning").length
+  const allItems = connected
+    ? items
+    : [
+        {
+          id: "_conn",
+          nodeId: "",
+          severity: "error" as const,
+          code: "disconnected",
+          message: `Backend ${!httpOk ? "unreachable" : "WebSocket disconnected"}`,
+        },
+        ...items,
+      ]
+
+  const errorCount = allItems.filter((d) => d.severity === "error").length
+  const warningCount = allItems.filter((d) => d.severity === "warning").length
   const total = errorCount + warningCount
 
   if (total === 0) return null
@@ -85,20 +127,15 @@ function DiagnosticsBadge() {
           {warningCount > 0 && `${warningCount} warning${warningCount !== 1 ? "s" : ""}`}
         </div>
         <div className="max-h-60 overflow-y-auto">
-          {items.map((d) => (
+          {allItems.map((d) => (
             <button
               key={d.id}
               className="flex w-full items-start gap-2 px-3 py-2 text-left text-xs hover:bg-muted"
-              onClick={() => {
-                setSelectedNode(d.nodeId)
-                setActiveTab("canvas")
-              }}
+              onClick={() => d.nodeId && setSelectedNode(d.nodeId)}
             >
               <AlertTriangle
                 className={`mt-0.5 size-3 shrink-0 ${
-                  d.severity === "error"
-                    ? "text-red-500"
-                    : "text-amber-500"
+                  d.severity === "error" ? "text-red-500" : "text-amber-500"
                 }`}
               />
               <span className="text-muted-foreground">{d.message}</span>
@@ -110,15 +147,29 @@ function DiagnosticsBadge() {
   )
 }
 
+// ---------------------------------------------------------------------------
+// Resize handles
+// ---------------------------------------------------------------------------
+
+function PanelResizeHandle() {
+  return (
+    <PanelSeparator className="relative flex w-px items-center justify-center bg-border after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2">
+      <div className="z-10 flex h-6 w-1 shrink-0 rounded-lg bg-border" />
+    </PanelSeparator>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Workspace
+// ---------------------------------------------------------------------------
+
+type ConfigTab = "config" | "chat"
+
 export function Workspace() {
   useBackend()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const tab = useExplorerStore((s) => s.activeTab)
-  const setTab = useExplorerStore((s) => s.setActiveTab)
   const setCurrentProject = useProjectStore((s) => s.setCurrentProject)
-  const project = useProjectStore((s) => s.currentProject)
-  const projectName = project?.name
   const httpOk = useConnectionStore((s) => s.httpOk)
   const running = useGraphStore((s) => s.running)
   const runGraph = useGraphStore((s) => s.runGraph)
@@ -131,28 +182,26 @@ export function Workspace() {
       ).length,
   )
 
-  const chatRef = usePanelRef()
-  const [chatOpen, setChatOpen] = useState(() => {
-    const stored = localStorage.getItem("cozybio:chat-open")
-    return stored !== null ? stored === "true" : true
-  })
+  // Panel refs
+  const treeRef = usePanelRef()
+  const samplesRef = usePanelRef()
+  const viewerRef = usePanelRef()
+  const graphRef = usePanelRef()
+  const configRef = usePanelRef()
 
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "cozybio:layout",
-    storage: localStorage,
-  })
+  // Panel visibility (driven by onResize)
+  const [treeVisible, setTreeVisible] = useState(true)
+  const [samplesVisible, setSamplesVisible] = useState(true)
+  const [viewerVisible, setViewerVisible] = useState(true)
+  const [graphVisible, setGraphVisible] = useState(true)
+  const [configVisible, setConfigVisible] = useState(true)
 
-  const toggleChat = () => {
-    if (chatRef.current?.isCollapsed()) {
-      chatRef.current.expand()
-    } else {
-      chatRef.current?.collapse()
-    }
-  }
+  const [configTab, setConfigTab] = useState<ConfigTab>("config")
 
+  // Auto-switch to config tab when a node is selected
   useEffect(() => {
-    if (!chatOpen) chatRef.current?.collapse()
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    if (selectedNodeId) setConfigTab("config")
+  }, [selectedNodeId])
 
   useEffect(() => {
     if (!httpOk || !id) return
@@ -162,10 +211,16 @@ export function Workspace() {
   }, [httpOk, id, setCurrentProject, navigate])
 
   useEffect(() => {
-    return () => {
-      setCurrentProject(null)
-    }
+    return () => setCurrentProject(null)
   }, [setCurrentProject])
+
+  const toggle = useCallback(
+    (ref: ReturnType<typeof usePanelRef>) => {
+      if (ref.current?.isCollapsed()) ref.current.expand()
+      else ref.current?.collapse()
+    },
+    [],
+  )
 
   const handleRun = async () => {
     if (!id) return
@@ -178,149 +233,190 @@ export function Workspace() {
     }
   }
 
+  const onPanelResize = (
+    setter: React.Dispatch<React.SetStateAction<boolean>>,
+  ) => {
+    return (size: { asPercentage: number }) => {
+      setter(size.asPercentage > 0.5)
+    }
+  }
+
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
-      {/* Header */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b px-4">
-        <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                onClick={() => navigate("/")}
-              >
-                <Home className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Back to Start</TooltipContent>
-          </Tooltip>
-          <Dna className="size-4" />
-          CozyBio
-          {projectName && (
-            <span className="ml-1 font-normal text-muted-foreground">
-              / {projectName}
-            </span>
-          )}
-          {project?.id && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  onClick={() => openProjectFolder(project.id)}
-                >
-                  <FolderOpen className="size-3.5" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Open project folder</TooltipContent>
-            </Tooltip>
-          )}
-        </span>
-
-        <div className="flex items-center gap-3">
-          <DiagnosticsBadge />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="sm"
-                className={`gap-1.5 ${blockingErrors > 0 ? "opacity-60" : ""}`}
-                disabled={running}
-                onClick={handleRun}
-              >
-                {running ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : blockingErrors > 0 ? (
-                  <AlertTriangle className="size-3.5" />
-                ) : (
-                  <Play className="size-3.5" />
-                )}
-                Run
-              </Button>
-            </TooltipTrigger>
-            {blockingErrors > 0 && (
-              <TooltipContent>
-                Fix {blockingErrors} issue{blockingErrors !== 1 ? "s" : ""}{" "}
-                before running
-              </TooltipContent>
-            )}
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                onClick={toggleChat}
-              >
-                <PanelRight className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {chatOpen ? "Hide chat" : "Show chat"}
-            </TooltipContent>
-          </Tooltip>
-          <ConnectionDot />
+      {/* Header = toggle bar */}
+      <header className="flex h-9 shrink-0 items-center justify-between border-b px-3">
+        <div className="flex items-center gap-1">
+          <Link
+            to="/"
+            className="mr-2 flex items-center gap-1.5 rounded px-1 py-0.5 text-[11px] font-semibold tracking-tight hover:bg-muted transition-colors"
+          >
+            <Dna className="size-3.5 text-muted-foreground" />
+            CozyBio
+          </Link>
+          <ToggleButton active={treeVisible} onClick={() => toggle(treeRef)} icon={FolderTree} label="Tree" />
+          <ToggleButton active={samplesVisible} onClick={() => toggle(samplesRef)} icon={Table2} label="Samples" />
+        </div>
+        <div className="flex items-center gap-1">
+          <ToggleButton active={viewerVisible} onClick={() => toggle(viewerRef)} icon={Eye} label="Viewer" />
+          <ToggleButton active={graphVisible} onClick={() => toggle(graphRef)} icon={Workflow} label="Graph" />
+          <ToggleButton active={configVisible} onClick={() => toggle(configRef)} icon={Settings2} label="Config" />
         </div>
       </header>
 
-      {/* Main area */}
+      {/* 4-column layout */}
       <PanelGroup
+        orientation="horizontal"
+        id="cozybio:layout-v3"
         className="min-h-0 flex-1"
-        defaultLayout={defaultLayout}
-        onLayoutChanged={onLayoutChanged}
       >
-        <Panel id="main" defaultSize="75%" minSize="40%">
-          <main className="relative flex h-full flex-col">
-            <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3">
-              {(["canvas", "explorer"] as const).map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setTab(t)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    tab === t
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {t === "canvas" ? "Canvas" : "Explorer"}
-                </button>
-              ))}
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col">
-              {tab === "canvas" ? <GraphView /> : <ExplorerView />}
-              {tab === "canvas" && selectedNodeId && <NodeConfigPanel />}
-            </div>
-          </main>
-        </Panel>
-
-        <PanelSeparator className="relative flex w-px items-center justify-center bg-border after:absolute after:inset-y-0 after:left-1/2 after:w-1 after:-translate-x-1/2">
-          <div className="z-10 flex h-6 w-1 shrink-0 rounded-lg bg-border" />
-        </PanelSeparator>
-
+        {/* Master Tree */}
         <Panel
-          id="chat"
-          panelRef={chatRef}
-          defaultSize="25%"
-          minSize="15%"
-          maxSize="45%"
+          id="tree"
+          defaultSize="10%"
+          minSize="6%"
+          maxSize="18%"
           collapsible
           collapsedSize="0%"
-          onResize={(panelSize: PanelSize) => {
-            const collapsed = panelSize.asPercentage < 1
-            if (collapsed !== !chatOpen) return
-            setChatOpen(!collapsed)
-            localStorage.setItem("cozybio:chat-open", String(!collapsed))
-          }}
+          panelRef={treeRef}
+          onResize={onPanelResize(setTreeVisible)}
         >
-          <aside className="flex h-full flex-col border-l">
-            <div className="flex h-9 shrink-0 items-center border-b px-3 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              Chat
+          <MasterTree />
+        </Panel>
+
+        <PanelResizeHandle />
+
+        {/* Samples / Workflow Table */}
+        <Panel
+          id="samples"
+          defaultSize="15%"
+          minSize="8%"
+          maxSize="25%"
+          collapsible
+          collapsedSize="0%"
+          panelRef={samplesRef}
+          onResize={onPanelResize(setSamplesVisible)}
+        >
+          <SamplesPanel />
+        </Panel>
+
+        <PanelResizeHandle />
+
+        {/* Center: Viewer + Toolbar + Graph */}
+        <Panel id="center" defaultSize="53%" minSize="25%">
+          <PanelGroup
+            orientation="vertical"
+            id="cozybio:layout-center-v2"
+            className="h-full"
+          >
+            <Panel
+              id="viewer"
+              defaultSize="55%"
+              minSize="15%"
+              collapsible
+              collapsedSize="0%"
+              panelRef={viewerRef}
+              onResize={onPanelResize(setViewerVisible)}
+            >
+              <ExplorerView />
+            </Panel>
+
+            {/* Center toolbar (replaces plain resize handle) */}
+            <PanelSeparator className="relative flex h-8 shrink-0 items-center justify-between border-y bg-muted/30 px-2">
+              <DiagnosticsBadge />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    size="sm"
+                    className={`h-6 gap-1.5 px-2.5 text-[11px] ${blockingErrors > 0 ? "opacity-60" : ""}`}
+                    disabled={running}
+                    onClick={handleRun}
+                  >
+                    {running ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : blockingErrors > 0 ? (
+                      <AlertTriangle className="size-3" />
+                    ) : (
+                      <Play className="size-3" />
+                    )}
+                    Run
+                  </Button>
+                </TooltipTrigger>
+                {blockingErrors > 0 && (
+                  <TooltipContent>
+                    Fix {blockingErrors} issue{blockingErrors !== 1 ? "s" : ""}{" "}
+                    before running
+                  </TooltipContent>
+                )}
+              </Tooltip>
+            </PanelSeparator>
+
+            <Panel
+              id="graph"
+              defaultSize="45%"
+              minSize="15%"
+              collapsible
+              collapsedSize="0%"
+              panelRef={graphRef}
+              onResize={onPanelResize(setGraphVisible)}
+            >
+              <GraphView />
+            </Panel>
+          </PanelGroup>
+        </Panel>
+
+        <PanelResizeHandle />
+
+        {/* Right: Config + Chat tabs */}
+        <Panel
+          id="config"
+          defaultSize="22%"
+          minSize="12%"
+          maxSize="35%"
+          collapsible
+          collapsedSize="0%"
+          panelRef={configRef}
+          onResize={onPanelResize(setConfigVisible)}
+        >
+          <div className="flex h-full flex-col border-l bg-background">
+            {/* Tab bar */}
+            <div className="flex h-8 shrink-0 border-b">
+              <button
+                onClick={() => setConfigTab("config")}
+                className={`flex items-center gap-1.5 px-3 text-[11px] font-medium transition-colors ${
+                  configTab === "config"
+                    ? "border-b-2 border-primary text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Settings2 className="size-3" />
+                Config
+              </button>
+              <button
+                onClick={() => setConfigTab("chat")}
+                className={`flex items-center gap-1.5 px-3 text-[11px] font-medium transition-colors ${
+                  configTab === "chat"
+                    ? "border-b-2 border-primary text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <MessageSquare className="size-3" />
+                Chat
+              </button>
             </div>
-            <ChatPanel />
-          </aside>
+
+            {/* Tab content */}
+            <div className="min-h-0 flex-1">
+              {configTab === "chat" ? (
+                <ChatPanel />
+              ) : selectedNodeId ? (
+                <NodeConfigPanel />
+              ) : (
+                <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
+                  Select a node on the graph to configure it
+                </div>
+              )}
+            </div>
+          </div>
         </Panel>
       </PanelGroup>
     </div>

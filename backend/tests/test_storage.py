@@ -58,7 +58,7 @@ class TestEnsureProject:
     def test_creates_structure(self, projects_root: Path) -> None:
         root = ensure_project("my-proj", "My Project")
         assert root.is_dir()
-        for sub in ("data", "nodes", "outputs"):
+        for sub in ("pool", "nodes", "outputs"):
             assert (root / sub).is_dir()
         meta = json.loads((root / "cozybio.json").read_text())
         assert meta["name"] == "My Project"
@@ -74,15 +74,15 @@ class TestEnsureProject:
 class TestListDir:
     def test_lists_files(self, projects_root: Path) -> None:
         ensure_project("p1", "Test")
-        (projects_root / "p1" / "data" / "a.tif").touch()
-        (projects_root / "p1" / "data" / "b.tif").touch()
-        assert list_dir("p1", "data") == ["a.tif", "b.tif"]
+        (projects_root / "p1" / "outputs" / "a.zarr").mkdir()
+        (projects_root / "p1" / "outputs" / "b.zarr").mkdir()
+        assert list_dir("p1", "outputs") == ["a.zarr", "b.zarr"]
 
     def test_ignores_dotfiles(self, projects_root: Path) -> None:
         ensure_project("p1", "Test")
-        (projects_root / "p1" / "data" / ".hidden").touch()
-        (projects_root / "p1" / "data" / "visible.tif").touch()
-        assert list_dir("p1", "data") == ["visible.tif"]
+        (projects_root / "p1" / "outputs" / ".hidden").touch()
+        (projects_root / "p1" / "outputs" / "visible.zarr").mkdir()
+        assert list_dir("p1", "outputs") == ["visible.zarr"]
 
     def test_nonexistent_returns_empty(self, projects_root: Path) -> None:
         ensure_project("p1", "Test")
@@ -98,10 +98,9 @@ class TestListAndGetProject:
         assert projects[0]["id"] == "a"
         assert projects[1]["name"] == "Beta"
 
-    def test_get_project_with_files(self, projects_root: Path) -> None:
+    def test_get_project_with_pool(self, projects_root: Path) -> None:
         ensure_project("p1", "Test")
-        (projects_root / "p1" / "data" / "stack.tif").touch()
         proj = get_project("p1")
         assert proj["id"] == "p1"
         assert proj["name"] == "Test"
-        assert proj["data_files"] == ["stack.tif"]
+        assert proj["pool_samples"] == []
