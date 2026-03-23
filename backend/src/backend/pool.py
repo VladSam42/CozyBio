@@ -9,6 +9,8 @@ from typing import Any
 
 import numpy as np
 
+from backend.storage import slugify
+
 SUPPORTED_EXTENSIONS = {".tif", ".tiff", ".czi", ".nd2", ".lif", ".zarr"}
 
 
@@ -22,14 +24,9 @@ def _natural_sort_key(p: Path) -> list[int | str]:
     return parts
 
 
-def _slugify(name: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower())
-    return slug.strip("-") or "sample"
-
-
 def _unique_sample_id(pool_dir: Path, stem: str) -> str:
     """Return a sample_id that doesn't collide with existing pool entries."""
-    sample_id = _slugify(stem)
+    sample_id = slugify(stem, fallback="sample")
     if not (pool_dir / sample_id).exists():
         return sample_id
     n = 2
@@ -124,15 +121,22 @@ def import_sample(
         Path(tmp_path).unlink(missing_ok=True)
 
 
-def _generate_mip_thumbnail(
+def _label_rgb(label_id: int) -> tuple[int, int, int]:
+    """Deterministic label coloring via Knuth multiplicative hash."""
+    h = (label_id * 2654435761) & 0xFFFFFFFF
+    r = ((h >> 16) & 0xFF) | 0x40
+    g = ((h >> 8) & 0xFF) | 0x40
+    b = (h & 0xFF) | 0x40
+    return min(r, 255), min(g, 255), min(b, 255)
+
+
+def _compute_mip(
     zarr_path: Path,
-    out_path: Path,
     axes: list[str],
-    size: int = 256,
-) -> None:
-    """Generate a MIP thumbnail, streaming Z slices to avoid full-volume memory load."""
+    channel: int | None = None,
+) -> np.ndarray:
+    """Streaming Z-MIP from a Zarr. Returns raw float32 2D array."""
     import zarr
-    from PIL import Image
 
     store = zarr.open(str(zarr_path), mode="r")
     arr = store["0"]
@@ -140,7 +144,9 @@ def _generate_mip_thumbnail(
     base: list[Any] = []
     z_pos: int | None = None
     for i, a in enumerate(axes):
-        if a in ("t", "c"):
+        if a == "c":
+            base.append(channel if channel is not None else 0)
+        elif a == "t":
             base.append(0)
         elif a == "z":
             base.append(None)
@@ -159,12 +165,63 @@ def _generate_mip_thumbnail(
     else:
         mip = np.asarray(arr[tuple(base)]).astype(np.float32)
 
+    return mip
+
+
+def _generate_mip_thumbnail(
+    zarr_path: Path,
+    out_path: Path,
+    axes: list[str],
+    size: int = 256,
+) -> None:
+    """Generate a MIP thumbnail from a volume Zarr."""
+    from PIL import Image
+
+    mip = _compute_mip(zarr_path, axes)
     lo, hi = float(mip.min()), float(mip.max())
     if hi - lo > 0:
         mip = (mip - lo) / (hi - lo) * 255
     else:
         mip = np.zeros_like(mip)
     pil_img = Image.fromarray(mip.astype(np.uint8))
+    pil_img.thumbnail((size, size))
+    pil_img.save(str(out_path))
+
+
+def _generate_labels_thumbnail(
+    labels_zarr_path: Path,
+    volume_zarr_path: Path,
+    out_path: Path,
+    labels_axes: list[str],
+    volume_axes: list[str],
+    channel: int | None = None,
+    size: int = 256,
+) -> None:
+    """Generate a colored labels overlay on a grayscale volume MIP."""
+    from PIL import Image
+
+    vol_mip = _compute_mip(volume_zarr_path, volume_axes, channel)
+    lo, hi = float(vol_mip.min()), float(vol_mip.max())
+    if hi - lo > 0:
+        vol_gray = ((vol_mip - lo) / (hi - lo) * 255).astype(np.uint8)
+    else:
+        vol_gray = np.zeros_like(vol_mip, dtype=np.uint8)
+
+    lab_mip = _compute_mip(labels_zarr_path, labels_axes).astype(np.int32)
+
+    rgb = np.stack([vol_gray] * 3, axis=-1).astype(np.float32)
+    mask = lab_mip > 0
+    if mask.any():
+        unique_labels = np.unique(lab_mip[mask])
+        color_map = np.zeros((int(unique_labels.max()) + 1, 3), dtype=np.float32)
+        for lid in unique_labels:
+            color_map[lid] = _label_rgb(int(lid))
+
+        label_rgb = color_map[lab_mip]
+        alpha = 0.5
+        rgb[mask] = alpha * label_rgb[mask] + (1 - alpha) * rgb[mask]
+
+    pil_img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
     pil_img.thumbnail((size, size))
     pil_img.save(str(out_path))
 
@@ -187,10 +244,23 @@ def delete_pool_sample(project_root: Path, sample_id: str) -> None:
     if not sample_dir.exists():
         raise FileNotFoundError(f"Pool sample not found: {sample_id}")
     shutil.rmtree(sample_dir)
-    # Clean up folder assignment
     data = read_pool_folders(project_root)
     if sample_id in data["assignments"]:
         del data["assignments"][sample_id]
+        write_pool_folders(project_root, data)
+
+
+def delete_pool_samples(project_root: Path, sample_ids: list[str]) -> None:
+    data = read_pool_folders(project_root)
+    changed = False
+    for sid in sample_ids:
+        sample_dir = project_root / "pool" / sid
+        if sample_dir.exists():
+            shutil.rmtree(sample_dir)
+        if sid in data["assignments"]:
+            del data["assignments"][sid]
+            changed = True
+    if changed:
         write_pool_folders(project_root, data)
 
 

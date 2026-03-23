@@ -72,6 +72,42 @@ def write_ome_zarr(
 
 
 # ---------------------------------------------------------------------------
+# Shared volume-loading utility
+# ---------------------------------------------------------------------------
+
+
+def load_zarr_array(
+    zarr_path: Path,
+    axes: list[str],
+    scales: list[float],
+    channel: int | None = None,
+) -> tuple[np.ndarray, list[str], list[float]]:
+    """Load data from a Zarr, applying channel selection.
+
+    Returns (array, effective_axes_without_C, effective_scales_without_C).
+    """
+    store = zarr.storage.LocalStore(str(zarr_path))
+    root = zarr.open_group(store, mode="r")
+    arr = root["0"]
+
+    sel: list[int | slice] = [slice(None)] * len(axes)
+    effective_axes = list(axes)
+    effective_scales = list(scales)
+
+    if channel is not None and "c" in axes:
+        sel[axes.index("c")] = channel
+
+    data: np.ndarray = arr[tuple(sel)]
+
+    if channel is not None and "c" in effective_axes:
+        ci = effective_axes.index("c")
+        effective_axes.pop(ci)
+        effective_scales.pop(ci)
+
+    return data, effective_axes, effective_scales
+
+
+# ---------------------------------------------------------------------------
 # Legacy wrappers (used by existing tests)
 # ---------------------------------------------------------------------------
 

@@ -4,6 +4,13 @@ neuroglancer ui:
 
 
 nice to haves:
-- stop execution button
-- time play/pause button issue for 4d data
-- remove the z slider
+- stop execution button not working
+- remove the z slider in the neuroglancer view
+- deletion of data from the pool (select => cmd+backspace or delete button)
+- when switching between workflow step cells (e.g. sample 1, dataloader <=> segment3d), the slice selection (XY, 3D) resets even if i changed my view. Makes it hard to compare. We should persist visualization configs per workflow.
+- multi-select of files in the pool (master tree)
+- voxel display is not working yet. Must also be toggleable
+
+running:
+- torch as an explicit dependency of the environment
+- can we provide both cellpose v3 (cyto family of models) and cellpose v4 (only sam) ?

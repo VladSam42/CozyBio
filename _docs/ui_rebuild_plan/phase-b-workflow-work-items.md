@@ -55,3 +55,15 @@ At the end of Phase B, a user can:
 8. Drag additional samples from the project tree into the workflow table
 9. Switch between workflows by clicking them in the project tree
 10. Run DataLoader → SliceVolume and see sub-rows appear in the table after expansion
+
+---
+
+## Implementation status: COMPLETE
+
+All 10 phase goals implemented. Key implementation notes:
+
+- **Runner architecture**: `_run_item` is a module-level function (not a closure) to avoid variable capture bugs. Serial execution (no ThreadPoolExecutor) — parallelism deferred to Phase E. Scope-based re-runs via `_should_skip` helper.
+- **Thumbnail fallback**: Zero-copy nodes (DataLoader) don't generate MIP thumbnails, so the runner copies the existing pool thumbnail into the workflow item output directory.
+- **Single activation path**: `setActiveWorkflow` in the workflow store canonically loads both workflow state (samples panel) and graph nodes (canvas). localStorage persists the last active workflow per project for auto-restore on reload.
+- **Override UX**: Config panel fetches existing overrides on cell selection using `useRef`-based change detection to avoid synchronous setState-in-effect warnings. Consolidated into a single state object.
+- **Context menus**: shadcn ContextMenu components for re-run cell/row/column (replaced bare onContextMenu handlers that fired immediately).

@@ -26,8 +26,9 @@ class SliceVolume(CozyNode):
             }),
             "index": ("INT", {
                 "label": "Slice Position",
-                "default": 0,
-                "description": "Position along the chosen axis (0-indexed).",
+                "default": None,
+                "placeholder": "All (expand)",
+                "description": "Position along the axis. Leave empty to expand into all slices.",
             }),
         },
     }
@@ -35,6 +36,11 @@ class SliceVolume(CozyNode):
     FUNCTION = "slice"
     CATEGORY = "processing"
     DESCRIPTION = "Extract a 2D slice from a 3D volume, or a 2D+T slice from a 3D+T time series."
+    DEFAULT_VIEW = {
+        "layers": [
+            {"name": "Slice", "type": "image", "ref": "output.0"},
+        ]
+    }
 
     def slice(
         self,
@@ -42,12 +48,18 @@ class SliceVolume(CozyNode):
         *,
         project_root: Path,
         node_id: str,
+        output_dir: Path | None = None,
         progress: Any = None,
         axis: str = "z",
-        index: int = 0,
+        index: int | None = None,
+        **_: Any,
     ) -> tuple[dict[str, Any]]:
-        out_dir = project_root / "outputs" / node_id
+        out_dir = Path(output_dir) if output_dir else (project_root / "outputs" / node_id)
         out_dir.mkdir(parents=True, exist_ok=True)
+
+        # Expansion mode: slice all positions along the axis
+        if index is None:
+            return self._expand(volume, axis, out_dir, progress)
 
         if isinstance(volume, dict) and volume.get("mode") == "batch":
             items = volume["items"]
@@ -67,6 +79,42 @@ class SliceVolume(CozyNode):
             return ({"mode": "batch", "count": len(results), "items": results},)
 
         return (self._slice_single(volume, axis, index, out_dir / "data.zarr"),)
+
+    def _expand(
+        self,
+        volume: dict[str, Any],
+        axis: str,
+        out_dir: Path,
+        progress: Any = None,
+    ) -> tuple[dict[str, Any]]:
+        """Slice every position along the axis — returns expansion metadata."""
+        axes = list(volume["axes"])
+        shape = list(volume["shape"])
+        channel: int | None = volume.get("channel")
+
+        effective_axes = list(axes)
+        effective_shape = list(shape)
+        if channel is not None and "c" in effective_axes:
+            ci = effective_axes.index("c")
+            effective_axes.pop(ci)
+            effective_shape.pop(ci)
+
+        if axis not in effective_axes:
+            raise ValueError(
+                f"Cannot slice along '{axis}' — data only has axes: {', '.join(effective_axes)}"
+            )
+
+        axis_idx = effective_axes.index(axis)
+        count = effective_shape[axis_idx]
+
+        expand_items: list[dict[str, Any]] = []
+        for i in range(count):
+            if progress:
+                progress(step=i + 1, total=count, message=f"Slicing {axis}={i}")
+            result = self._slice_single(volume, axis, i, out_dir / f"{i}.zarr")
+            expand_items.append(result)
+
+        return ({"expand": True, "count": count, "items": expand_items},)
 
     @staticmethod
     def _slice_single(

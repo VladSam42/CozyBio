@@ -6,9 +6,9 @@ import json
 import logging
 import os
 import queue as stdlib_queue
-import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from backend import storage
-from backend.runner import run_graph
+from backend import workflow as wf_mod
+from backend.runner import run_graph, run_workflow, _workflow_provided_params
 
 logger = logging.getLogger(__name__)
 
@@ -69,16 +70,9 @@ class CreateProjectRequest(BaseModel):
     location: str | None = None
 
 
-def _slugify(name: str) -> str:
-    slug = re.sub(r"\s+", "-", name.lower())
-    slug = re.sub(r"[^a-z0-9-]", "", slug)
-    slug = re.sub(r"-{2,}", "-", slug)
-    return slug.strip("-") or "project"
-
-
 @app.post("/api/projects")
 async def create_project(req: CreateProjectRequest):
-    project_id = _slugify(req.name)
+    project_id = storage.slugify(req.name, fallback="project")
     try:
         storage.ensure_project(project_id, req.name, location=req.location)
     except FileExistsError:
@@ -201,6 +195,21 @@ async def delete_pool_sample(project_id: str, sample_id: str):
         await asyncio.to_thread(_delete, project_root, sample_id)
     except FileNotFoundError:
         raise HTTPException(404, f"Pool sample '{sample_id}' not found")
+    return {"ok": True}
+
+
+class BatchDeleteRequest(BaseModel):
+    sample_ids: list[str]
+
+
+@app.post("/api/projects/{project_id}/pool/delete-batch")
+async def delete_pool_samples(project_id: str, req: BatchDeleteRequest):
+    from backend.pool import delete_pool_samples as _batch_delete
+
+    project_root = storage._project_root(project_id)
+    if not project_root.exists():
+        raise HTTPException(404, f"Project '{project_id}' not found")
+    await asyncio.to_thread(_batch_delete, project_root, req.sample_ids)
     return {"ok": True}
 
 
@@ -428,10 +437,219 @@ async def delete_node(project_id: str, node_id: str):
 
 
 # ---------------------------------------------------------------------------
+# Workflows
+# ---------------------------------------------------------------------------
+
+class CreateWorkflowRequest(BaseModel):
+    sample_ids: list[str]
+    name: str | None = None
+
+class WorkflowRenameRequest(BaseModel):
+    name: str
+
+class AddSamplesRequest(BaseModel):
+    sample_ids: list[str]
+
+class SetOverrideRequest(BaseModel):
+    params: dict[str, Any]
+
+class RunWorkflowRequest(BaseModel):
+    scope: str = "all"
+    item_id: str | None = None
+    node_id: str | None = None
+
+
+@app.post("/api/projects/{project_id}/workflows")
+async def create_workflow_endpoint(project_id: str, req: CreateWorkflowRequest):
+    project_root = storage._project_root(project_id)
+    if not project_root.exists():
+        raise HTTPException(404, f"Project '{project_id}' not found")
+    wf_meta = wf_mod.create_workflow(project_root, req.sample_ids, req.name)
+    reg = _get_registry()
+    return wf_mod.get_workflow_state(project_root, wf_meta["id"], reg)
+
+
+@app.get("/api/projects/{project_id}/workflows")
+async def list_workflows(project_id: str):
+    project_root = storage._project_root(project_id)
+    if not project_root.exists():
+        raise HTTPException(404, f"Project '{project_id}' not found")
+    return wf_mod.list_workflows(project_root)
+
+
+@app.get("/api/projects/{project_id}/workflows/{wf_id}")
+async def get_workflow_state(project_id: str, wf_id: str):
+    project_root = storage._project_root(project_id)
+    try:
+        reg = _get_registry()
+        return wf_mod.get_workflow_state(project_root, wf_id, reg)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Workflow '{wf_id}' not found")
+
+
+@app.patch("/api/projects/{project_id}/workflows/{wf_id}")
+async def rename_workflow(project_id: str, wf_id: str, req: WorkflowRenameRequest):
+    project_root = storage._project_root(project_id)
+    try:
+        wf_mod.rename_workflow(project_root, wf_id, req.name)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Workflow '{wf_id}' not found")
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{project_id}/workflows/{wf_id}")
+async def delete_workflow(project_id: str, wf_id: str):
+    project_root = storage._project_root(project_id)
+    try:
+        wf_mod.delete_workflow(project_root, wf_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Workflow '{wf_id}' not found")
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/workflows/{wf_id}/samples")
+async def add_workflow_samples(project_id: str, wf_id: str, req: AddSamplesRequest):
+    project_root = storage._project_root(project_id)
+    try:
+        wf_mod.add_samples(project_root, wf_id, req.sample_ids)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Workflow '{wf_id}' not found")
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{project_id}/workflows/{wf_id}/samples/{sample_id}")
+async def remove_workflow_sample(project_id: str, wf_id: str, sample_id: str):
+    project_root = storage._project_root(project_id)
+    try:
+        wf_mod.remove_sample(project_root, wf_id, sample_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Workflow '{wf_id}' not found")
+    return {"ok": True}
+
+
+# Workflow-scoped node CRUD
+
+def _wf_graph_dir(wf_id: str) -> str:
+    return f"workflows/{wf_id}/graph"
+
+
+def _diagnose_workflow_nodes(nodes: list[dict], reg: Any) -> list[dict]:
+    """Diagnostics for workflow nodes — skip pool_sample params (workflow-provided)."""
+    node_ids = {n["id"] for n in nodes}
+    diagnostics: list[dict] = []
+    for n in nodes:
+        nid = n["id"]
+        ntype = n["type"]
+        if ntype not in reg:
+            diagnostics.append({
+                "id": f"{nid}:unknown_type", "node_id": nid, "severity": "error",
+                "code": "unknown_node_type",
+                "message": f"The step type '{ntype}' is not available.",
+            })
+            continue
+        schema = reg.get(ntype).get_schema()
+        skip = _workflow_provided_params(schema["inputs"])
+        for key in schema["inputs"].get("required", {}):
+            if key in skip:
+                continue
+            if key not in n.get("params", {}) and key not in n.get("inputs", {}):
+                diagnostics.append({
+                    "id": f"{nid}:missing_{key}", "node_id": nid, "severity": "warning",
+                    "code": "missing_required_param",
+                    "message": f"Required input '{key}' is not configured.",
+                })
+        for key, val in n.get("inputs", {}).items():
+            if isinstance(val, dict) and "node" in val and val["node"] not in node_ids:
+                diagnostics.append({
+                    "id": f"{nid}:missing_upstream_{key}", "node_id": nid, "severity": "error",
+                    "code": "missing_upstream",
+                    "message": f"This step expects data from '{val['node']}' that no longer exists.",
+                })
+    return diagnostics
+
+
+@app.get("/api/projects/{project_id}/workflows/{wf_id}/nodes")
+async def list_workflow_nodes(project_id: str, wf_id: str):
+    gd = _wf_graph_dir(wf_id)
+    nodes = storage.list_nodes(project_id, graph_dir=gd)
+    reg = _get_registry()
+    diagnostics = _diagnose_workflow_nodes(nodes, reg)
+    return {"nodes": nodes, "diagnostics": diagnostics}
+
+
+@app.post("/api/projects/{project_id}/workflows/{wf_id}/nodes")
+async def create_workflow_node(project_id: str, wf_id: str, req: CreateNodeRequest):
+    reg = _get_registry()
+    if req.type not in reg:
+        raise HTTPException(422, f"Unknown node type: {req.type}")
+    gd = _wf_graph_dir(wf_id)
+    data = {
+        "id": req.id, "type": req.type, "params": req.params, "inputs": req.inputs,
+        "name": req.name, "position": req.position,
+    }
+    storage.write_node(project_id, req.id, data, graph_dir=gd)
+    return storage._normalize_node({**data})
+
+
+@app.put("/api/projects/{project_id}/workflows/{wf_id}/nodes/{node_id}")
+async def update_workflow_node(project_id: str, wf_id: str, node_id: str, req: UpdateNodeRequest):
+    gd = _wf_graph_dir(wf_id)
+    try:
+        existing = storage.read_node(project_id, node_id, graph_dir=gd)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Node '{node_id}' not found")
+    if req.params is not None:
+        existing["params"] = req.params
+    if req.inputs is not None:
+        existing["inputs"] = req.inputs
+    if req.name is not None:
+        existing["name"] = req.name or None
+    if req.position is not None:
+        existing["position"] = req.position
+    # Recipe nodes: strip execution state before writing
+    recipe = {k: existing[k] for k in ("id", "type", "params", "inputs", "name", "position")}
+    storage.write_node(project_id, node_id, recipe, graph_dir=gd)
+    return storage._normalize_node({**recipe})
+
+
+@app.delete("/api/projects/{project_id}/workflows/{wf_id}/nodes/{node_id}")
+async def delete_workflow_node(project_id: str, wf_id: str, node_id: str):
+    gd = _wf_graph_dir(wf_id)
+    try:
+        storage.delete_node(project_id, node_id, graph_dir=gd)
+    except FileNotFoundError:
+        raise HTTPException(404, f"Node '{node_id}' not found")
+    return {"ok": True}
+
+
+# Overrides
+
+@app.get("/api/projects/{project_id}/workflows/{wf_id}/items/{item_id}/overrides")
+async def get_overrides(project_id: str, wf_id: str, item_id: str):
+    project_root = storage._project_root(project_id)
+    return wf_mod.get_overrides(project_root, wf_id, item_id)
+
+
+@app.put("/api/projects/{project_id}/workflows/{wf_id}/items/{item_id}/overrides/{node_id}")
+async def set_override(project_id: str, wf_id: str, item_id: str, node_id: str, req: SetOverrideRequest):
+    project_root = storage._project_root(project_id)
+    wf_mod.set_override(project_root, wf_id, item_id, node_id, req.params)
+    return {"ok": True}
+
+
+@app.delete("/api/projects/{project_id}/workflows/{wf_id}/items/{item_id}/overrides/{node_id}")
+async def clear_override(project_id: str, wf_id: str, item_id: str, node_id: str):
+    project_root = storage._project_root(project_id)
+    wf_mod.clear_override(project_root, wf_id, item_id, node_id)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
 # Execution
 # ---------------------------------------------------------------------------
 
 _running_projects: set[str] = set()
+_running_workflows: dict[tuple[str, str], threading.Event] = {}
 
 
 @app.post("/api/projects/{project_id}/run")
@@ -452,6 +670,36 @@ async def run_project(project_id: str):
     q: stdlib_queue.Queue = stdlib_queue.Queue()
     asyncio.create_task(_run_and_broadcast(project_id, q))
     return {"started": True}
+
+
+@app.post("/api/projects/{project_id}/workflows/{wf_id}/run")
+async def run_workflow_endpoint(project_id: str, wf_id: str, req: RunWorkflowRequest | None = None):
+    project_root = storage._project_root(project_id)
+    if not project_root.exists():
+        raise HTTPException(404, f"Project '{project_id}' not found")
+
+    key = (project_id, wf_id)
+    if key in _running_workflows:
+        raise HTTPException(409, "Workflow execution already in progress")
+
+    cancel = threading.Event()
+    _running_workflows[key] = cancel
+    scope = req.scope if req else "all"
+    item_id = req.item_id if req else None
+    node_id = req.node_id if req else None
+    q: stdlib_queue.Queue = stdlib_queue.Queue()
+    asyncio.create_task(_run_workflow_and_broadcast(project_id, wf_id, scope, item_id, node_id, q, cancel))
+    return {"started": True}
+
+
+@app.post("/api/projects/{project_id}/workflows/{wf_id}/cancel")
+async def cancel_workflow_endpoint(project_id: str, wf_id: str):
+    key = (project_id, wf_id)
+    cancel = _running_workflows.get(key)
+    if not cancel:
+        raise HTTPException(404, "No running workflow to cancel")
+    cancel.set()
+    return {"cancelled": True}
 
 
 async def _run_and_broadcast(project_id: str, q: stdlib_queue.Queue) -> None:
@@ -486,6 +734,60 @@ async def _run_and_broadcast(project_id: str, q: stdlib_queue.Queue) -> None:
     finally:
         _running_projects.discard(project_id)
         await _broadcast({"type": "execution_complete", "project_id": project_id})
+
+
+async def _run_workflow_and_broadcast(
+    project_id: str,
+    workflow_id: str,
+    scope: str,
+    item_id: str | None,
+    node_id: str | None,
+    q: stdlib_queue.Queue,
+    cancel: threading.Event | None = None,
+) -> None:
+    key = (project_id, workflow_id)
+    try:
+        reg = _get_registry()
+
+        def send_event(evt: dict) -> None:
+            q.put_nowait(evt)
+
+        loop = asyncio.get_event_loop()
+        task = loop.run_in_executor(
+            None,
+            functools.partial(
+                run_workflow, project_id, workflow_id, reg,
+                scope=scope, item_id=item_id, node_id=node_id,
+                send_event=send_event, cancel=cancel,
+            ),
+        )
+
+        while True:
+            try:
+                evt = await asyncio.to_thread(q.get, timeout=0.2)
+                await _broadcast(evt)
+            except stdlib_queue.Empty:
+                if task.done():
+                    break
+
+        task.result()
+    except Exception as e:
+        logger.exception("Workflow execution failed: %s/%s", project_id, workflow_id)
+        await _broadcast({
+            "type": "execution_error",
+            "project_id": project_id,
+            "workflow": workflow_id,
+            "node_id": None,
+            "error": str(e),
+        })
+    finally:
+        cancelled = cancel.is_set() if cancel else False
+        _running_workflows.pop(key, None)
+        await _broadcast({
+            "type": "workflow_cancelled" if cancelled else "execution_complete",
+            "project_id": project_id,
+            "workflow": workflow_id,
+        })
 
 
 # ---------------------------------------------------------------------------

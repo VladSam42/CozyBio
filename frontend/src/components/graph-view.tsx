@@ -53,6 +53,7 @@ import {
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
 import { useViewerStore } from "@/stores/viewer"
+import { useWorkflowStore } from "@/stores/workflow"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
 import { fetchNodeOutput } from "@/lib/api"
 import { buildNodeViewSpec } from "@/lib/view-spec"
@@ -75,7 +76,7 @@ function StatusBadge({ status }: { status?: NodeStatus }) {
 }
 
 function CozyNodeComponent({ data, id }: NodeProps<Node>) {
-  const status = useGraphStore((s) => s.nodeStatuses[id])
+  const graphStatus = useGraphStore((s) => s.nodeStatuses[id])
   const progress = useGraphStore((s) => s.nodeProgress[id])
   const isSelected = useGraphStore((s) => s.selectedNodeId === id)
   const schema = useGraphStore((s) => s.nodeSchemas[data.nodeType as string])
@@ -84,6 +85,16 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
   const rerunNode = useGraphStore((s) => s.rerunNode)
   const running = useGraphStore((s) => s.running)
   const setSelectedNode = useGraphStore((s) => s.setSelectedNode)
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
+  const wfAggStatus = useWorkflowStore((s) =>
+    s.activeWorkflowId ? s.getNodeAggregateStatus(id) : null,
+  )
+  const status: NodeStatus | undefined =
+    wfAggStatus === "partial" ? "running"
+    : wfAggStatus === "complete" ? "complete"
+    : wfAggStatus === "error" ? "error"
+    : wfAggStatus === "idle" && activeWorkflowId ? undefined
+    : graphStatus
   const allDiags = useDiagnosticsStore((s) => s.items)
   const diags = useMemo(
     () => allDiags.filter((d) => d.nodeId === id),
@@ -201,7 +212,7 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
         {!isUnknown && (
           <ContextMenuItem
             disabled={running}
-            onClick={() => { if (projectId) rerunNode(projectId, id) }}
+            onClick={() => { if (projectId) rerunNode(projectId, id, activeWorkflowId ?? undefined) }}
           >
             <Play className="size-3.5" />
             Rerun this node
@@ -229,7 +240,7 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                if (projectId) removeNode(projectId, id)
+                if (projectId) removeNode(projectId, id, activeWorkflowId ?? undefined)
               }}
             >
               Delete
@@ -247,6 +258,7 @@ function AddNodeMenu() {
   const schemas = useGraphStore((s) => s.nodeSchemas)
   const addNode = useGraphStore((s) => s.addNode)
   const projectId = useProjectStore((s) => s.currentProject?.id)
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
   const [open, setOpen] = useState(false)
 
   const grouped = Object.values(schemas).reduce<
@@ -276,7 +288,7 @@ function AddNodeMenu() {
                 key={t.type}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
                 onClick={() => {
-                  if (projectId) addNode(projectId, t.type)
+                  if (projectId) addNode(projectId, t.type, activeWorkflowId ?? undefined)
                   setOpen(false)
                 }}
               >
@@ -309,6 +321,7 @@ export function GraphView() {
   const updateNodeInputs = useGraphStore((s) => s.updateNodeInputs)
   const nodeInstances = useGraphStore((s) => s.nodeInstances)
   const projectId = useProjectStore((s) => s.currentProject?.id)
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
   const rfInstance = useRef<ReactFlowInstance | null>(null)
 
   useEffect(() => {
@@ -316,8 +329,8 @@ export function GraphView() {
   }, [fetchNodeTypes])
 
   useEffect(() => {
-    if (projectId) fetchGraphNodes(projectId)
-  }, [projectId, fetchGraphNodes])
+    if (projectId) fetchGraphNodes(projectId, activeWorkflowId ?? undefined)
+  }, [projectId, activeWorkflowId, fetchGraphNodes])
 
   useEffect(() => {
     if (selectedNodeId && rfInstance.current) {
@@ -350,10 +363,10 @@ export function GraphView() {
   const onNodeDragStop = useCallback(
     (_: React.MouseEvent, node: Node) => {
       if (projectId) {
-        updateNodePosition(projectId, node.id, node.position)
+        updateNodePosition(projectId, node.id, node.position, activeWorkflowId ?? undefined)
       }
     },
-    [projectId, updateNodePosition],
+    [projectId, activeWorkflowId, updateNodePosition],
   )
 
   const onConnect = useCallback(
@@ -376,7 +389,7 @@ export function GraphView() {
         [connectableKey]: { node: connection.source, output: 0 },
       }
 
-      updateNodeInputs(projectId, connection.target, newInputs)
+      updateNodeInputs(projectId, connection.target, newInputs, activeWorkflowId ?? undefined)
 
       const newEdge: Edge = {
         id: `${connection.source}->${connection.target}:${connectableKey}`,
@@ -386,7 +399,7 @@ export function GraphView() {
       }
       setEdges([...edges, newEdge])
     },
-    [projectId, nodeInstances, edges, setEdges, updateNodeInputs],
+    [projectId, activeWorkflowId, nodeInstances, edges, setEdges, updateNodeInputs],
   )
 
   const onEdgesDelete = useCallback(
@@ -406,10 +419,10 @@ export function GraphView() {
 
         const newInputs = { ...inst.inputs }
         delete newInputs[inputKey]
-        updateNodeInputs(projectId, targetId, newInputs)
+        updateNodeInputs(projectId, targetId, newInputs, activeWorkflowId ?? undefined)
       }
     },
-    [projectId, nodeInstances, updateNodeInputs],
+    [projectId, activeWorkflowId, nodeInstances, updateNodeInputs],
   )
 
   return (

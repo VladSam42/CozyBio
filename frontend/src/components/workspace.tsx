@@ -5,10 +5,12 @@ import {
   Dna,
   Eye,
   FolderTree,
+  Info,
   Loader2,
   MessageSquare,
   Play,
   Settings2,
+  Square,
   Table2,
   Workflow,
 } from "lucide-react"
@@ -23,10 +25,12 @@ import { useBackend } from "@/hooks/use-backend"
 import { useConnectionStore } from "@/stores/connection"
 import { useProjectStore } from "@/stores/project"
 import { useGraphStore } from "@/stores/graph"
+import { useWorkflowStore } from "@/stores/workflow"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
-import { fetchProject } from "@/lib/api"
+import { fetchProject, runWorkflow as apiRunWorkflow, cancelWorkflow } from "@/lib/api"
 import { ExplorerView } from "@/components/explorer-view"
 import { GraphView } from "@/components/graph-view"
+import { CellInfoPanel } from "@/components/cell-info-panel"
 import { ChatPanel } from "@/components/chat-panel"
 import { NodeConfigPanel } from "@/components/node-config-panel"
 import { MasterTree } from "@/components/project-tree"
@@ -163,7 +167,7 @@ function PanelResizeHandle() {
 // Workspace
 // ---------------------------------------------------------------------------
 
-type ConfigTab = "config" | "chat"
+type ConfigTab = "config" | "chat" | "info"
 
 export function Workspace() {
   useBackend()
@@ -174,6 +178,7 @@ export function Workspace() {
   const running = useGraphStore((s) => s.running)
   const runGraph = useGraphStore((s) => s.runGraph)
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
 
   const blockingErrors = useDiagnosticsStore(
     (s) =>
@@ -198,10 +203,17 @@ export function Workspace() {
 
   const [configTab, setConfigTab] = useState<ConfigTab>("config")
 
+  const selectedCell = useWorkflowStore((s) => s.selectedCell)
+
   // Auto-switch to config tab when a node is selected
   useEffect(() => {
     if (selectedNodeId) setConfigTab("config")
   }, [selectedNodeId])
+
+  // Auto-switch to info tab when a cell is selected
+  useEffect(() => {
+    if (selectedCell) setConfigTab("info")
+  }, [selectedCell])
 
   useEffect(() => {
     if (!httpOk || !id) return
@@ -223,13 +235,33 @@ export function Workspace() {
   )
 
   const handleRun = async () => {
-    if (!id) return
+    if (!id || running) return
     try {
-      await runGraph(id)
+      if (activeWorkflowId) {
+        useGraphStore.setState({ running: true })
+        await apiRunWorkflow(id, activeWorkflowId)
+      } else {
+        await runGraph(id)
+      }
     } catch (e) {
+      useGraphStore.setState({ running: false })
       toast.error("Execution failed", {
         description: e instanceof Error ? e.message : "Unknown error",
       })
+    }
+  }
+
+  const [stopping, setStopping] = useState(false)
+
+  const handleStop = async () => {
+    if (!id || !activeWorkflowId || !running || stopping) return
+    setStopping(true)
+    try {
+      await cancelWorkflow(id, activeWorkflowId)
+    } catch {
+      toast.error("Failed to cancel execution")
+    } finally {
+      setStopping(false)
     }
   }
 
@@ -323,31 +355,41 @@ export function Workspace() {
             {/* Center toolbar (replaces plain resize handle) */}
             <PanelSeparator className="relative flex h-8 shrink-0 items-center justify-between border-y bg-muted/30 px-2">
               <DiagnosticsBadge />
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="sm"
-                    className={`h-6 gap-1.5 px-2.5 text-[11px] ${blockingErrors > 0 ? "opacity-60" : ""}`}
-                    disabled={running}
-                    onClick={handleRun}
-                  >
-                    {running ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : blockingErrors > 0 ? (
-                      <AlertTriangle className="size-3" />
-                    ) : (
-                      <Play className="size-3" />
-                    )}
-                    Run
-                  </Button>
-                </TooltipTrigger>
-                {blockingErrors > 0 && (
-                  <TooltipContent>
-                    Fix {blockingErrors} issue{blockingErrors !== 1 ? "s" : ""}{" "}
-                    before running
-                  </TooltipContent>
-                )}
-              </Tooltip>
+              {running ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  className="h-6 gap-1.5 px-2.5 text-[11px]"
+                  disabled={stopping}
+                  onClick={handleStop}
+                >
+                  {stopping ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
+                  {stopping ? "Stopping\u2026" : "Stop"}
+                </Button>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      size="sm"
+                      className={`h-6 gap-1.5 px-2.5 text-[11px] ${blockingErrors > 0 ? "opacity-60" : ""}`}
+                      onClick={handleRun}
+                    >
+                      {blockingErrors > 0 ? (
+                        <AlertTriangle className="size-3" />
+                      ) : (
+                        <Play className="size-3" />
+                      )}
+                      Run
+                    </Button>
+                  </TooltipTrigger>
+                  {blockingErrors > 0 && (
+                    <TooltipContent>
+                      Fix {blockingErrors} issue{blockingErrors !== 1 ? "s" : ""}{" "}
+                      before running
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+              )}
             </PanelSeparator>
 
             <Panel
@@ -380,34 +422,30 @@ export function Workspace() {
           <div className="flex h-full flex-col border-l bg-background">
             {/* Tab bar */}
             <div className="flex h-8 shrink-0 border-b">
-              <button
-                onClick={() => setConfigTab("config")}
-                className={`flex items-center gap-1.5 px-3 text-[11px] font-medium transition-colors ${
-                  configTab === "config"
-                    ? "border-b-2 border-primary text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Settings2 className="size-3" />
-                Config
-              </button>
-              <button
-                onClick={() => setConfigTab("chat")}
-                className={`flex items-center gap-1.5 px-3 text-[11px] font-medium transition-colors ${
-                  configTab === "chat"
-                    ? "border-b-2 border-primary text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <MessageSquare className="size-3" />
-                Chat
-              </button>
+              {(["config", "info", "chat"] as const).map((tab) => (
+                <button
+                  key={tab}
+                  onClick={() => setConfigTab(tab)}
+                  className={`flex items-center gap-1.5 px-3 text-[11px] font-medium transition-colors ${
+                    configTab === tab
+                      ? "border-b-2 border-primary text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {tab === "config" && <Settings2 className="size-3" />}
+                  {tab === "info" && <Info className="size-3" />}
+                  {tab === "chat" && <MessageSquare className="size-3" />}
+                  {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                </button>
+              ))}
             </div>
 
             {/* Tab content */}
             <div className="min-h-0 flex-1">
               {configTab === "chat" ? (
                 <ChatPanel />
+              ) : configTab === "info" ? (
+                <CellInfoPanel />
               ) : selectedNodeId ? (
                 <NodeConfigPanel />
               ) : (

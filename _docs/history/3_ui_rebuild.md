@@ -35,12 +35,72 @@ Restructured the entire workspace layout, built the sample pool with import-time
 - **DaVinci-inspired layout** — Header is the toggle bar. Controls live in their owning panels (Run in graph toolbar, Home in tree header, Chat as a config tab). No clutter in the global header.
 - **Pool folders** — Virtual folders stored in `_folders.json` (not filesystem). Flat, no nesting for Phase A. Samples not assigned to a folder appear at Pool root.
 
+## Phase B: Workflow + Work Item Infrastructure
+
+### Backend
+
+- **`backend/src/backend/workflow.py`** (new) — Workflow CRUD: create, list, read, rename, delete. Per-item status and overrides via `items/{item_id}/status.json` and `overrides.json`. Auto-creates DataLoader node on workflow creation. `get_workflow_state()` returns full table data (columns from graph topology, per-cell status/thumb/overrides/output_meta). Shared `slugify` and `atomic_write_json` utilities extracted to `storage.py`.
+- **`backend/src/backend/runner.py`** — Refactored for per-item execution. `run_workflow()` loops: for each node in topo order, for each work item, resolve params (defaults < recipe < overrides), check cache, execute. `_run_item` is a module-level function with explicit arguments (no closure bugs). Schema-based injection (`widget: "pool_sample"`). Expansion support: nodes returning `expand` metadata create new work items. `_parent_item_id` strips expansion suffixes for correct upstream cache lookups. Thumbnail generation with fallback: copies pool thumbnails for zero-copy nodes when MIP generation doesn't apply. `_should_skip` helper for scope filtering (cell/row/column).
+- **`backend/src/backend/storage.py`** — Node instance CRUD parameterized with `graph_dir` for workflow-scoped operations. Added `slugify()` and `atomic_write_json()` shared utilities.
+- **`backend/src/backend/main.py`** — Workflow endpoints: CRUD, sample add/remove, workflow-scoped node CRUD, `POST run` with scope (cell/item/column/all), per-item overrides GET/PUT/DELETE. All use `storage.slugify`.
+
+### Frontend
+
+- **`frontend/src/stores/workflow.ts`** (new) — Zustand store for workflow state. `setActiveWorkflow` is the single canonical activation path: fetches workflow state, persists to `localStorage`, and loads graph nodes via `useGraphStore.fetchNodes`. `fetchWorkflowList` auto-restores the last active workflow per project from localStorage. `createWorkflow` also loads graph nodes. WebSocket handler updates cell status in real-time; `execution_complete` triggers toast + state refresh. `getNodeAggregateStatus` provides canvas node coloring. `selectCell` constructs viewer URLs for both pool-referenced and workflow output paths.
+- **`frontend/src/components/samples-panel.tsx`** — Workflow table UI. Sample rows × node columns. Status icons, MIP thumbnails (40px in 56px-tall rows), override indicators, error messages. Context menus (shadcn ContextMenu) for re-run cell/row/column. Drag-and-drop from project tree to add samples. Grouped sub-rows for expanded items.
+- **`frontend/src/components/project-tree.tsx`** — Workflows section in tree: click to activate, context menus for rename/delete. `handleActivateWorkflow` delegates to `wfSetActive` (graph loading handled in store). Draggable sample rows.
+- **`frontend/src/stores/graph.ts`** — Workflow-aware: `rerunNode` accepts optional `workflowId`, routes to workflow-scoped API when present.
+- **`frontend/src/components/graph-view.tsx`** — Canvas nodes derive status from `getNodeAggregateStatus` when a workflow is active.
+- **`frontend/src/components/node-config-panel.tsx`** — Per-item override section: fetches existing overrides on cell selection, toggle per-parameter, save/clear. Consolidated override state into single object with `useRef`-based change detection to avoid cascading renders.
+- **`frontend/src/lib/api.ts`** — Workflow API functions, `CellState.status` typed as union.
+
+### Key architectural decisions
+
+- **Immutable recipe vs mutable execution state** — Node definitions in `graph/` are the recipe; status, cache, output_meta live in `items/{item_id}/status.json`. Overrides in `items/{item_id}/overrides.json`. Three-level param merge: defaults < recipe < overrides.
+- **Single activation path** — `setActiveWorkflow` in the workflow store is the canonical method for loading a workflow (samples panel + graph canvas + localStorage persistence). All activation paths (click, create, localStorage restore) go through it.
+- **Per-item execution** — Runner loops per-node × per-item with independent caching. Scope filters enable granular re-runs (single cell, single sample, single column).
+- **Expansion from day 1** — Work items identified by `{sample_id}` or `{sample_id}_{sub_index}`. `_parent_item_id` resolves lineage for upstream lookups.
+
 ### Current state
 
-- 4-panel layout (Tree | Samples | Viewer+Graph | Config) with all panels toggleable from header.
-- Import .tif/.czi/.nd2/.lif files via drag-and-drop or file picker. MIP thumbnails generated. Pool samples previewable in neuroglancer viewer.
-- DataLoader is zero-copy: references pool Zarr, channel selection works.
-- Pool folder management: create, rename, delete folders; move samples between folders via context menus.
-- Run button in center toolbar between Viewer and Graph. Diagnostics badge with connection status folded in.
-- Chat as a tab in the Config panel. No Sheet overlay.
-- 36 backend tests pass.
+- 4-panel layout with full workflow support. Create workflows from pool samples, run per-item, view results in table and viewer.
+- Workflow table with thumbnails, status icons, override indicators, context menus for granular re-runs.
+- Per-item parameter overrides with live fetch and save.
+- Workflow persistence: last active workflow auto-restores on page reload via localStorage.
+- Canvas nodes reflect workflow execution status. Rerun from canvas context menu works with workflow-scoped API.
+- DataLoader thumbnails copied from pool for zero-copy nodes.
+
+## Phase C: Segment3D + Auto-Compose View Specs
+
+### Backend
+
+- **`nodes/segmentation/segment3d.py`** (new) — Cellpose-backed 3D segmentation node. Model enum (`cyto3`, `cyto2`, `cyto`, `nuclei`), downscale factor (1–8, via `scipy.ndimage.zoom`), diameter, flow/cellprob thresholds, `do_3D`, GPU auto-detect. Writes int32 OME-Zarr labels. Returns `output_meta` with `num_labels`, `shape`, `axes`, `dtype`. Heartbeat daemon thread sends elapsed-time progress every 5s during inference.
+- **`backend/pyproject.toml`** — Cellpose pinned to `>=3,<4`. v4 only has the large SAM model; v3 provides fast UNet models where downscaling is effective.
+- **`backend/src/backend/runner.py`** — Accepts `cancel: threading.Event`, checks between items, emits `workflow_cancelled`. Labels thumbnail generation finds upstream volume for overlay compositing.
+- **`backend/src/backend/main.py`** — `POST /cancel` endpoint. `_running_workflows` changed from set to dict (key → cancel Event).
+
+### Frontend
+
+- **`frontend/src/lib/viewer/neuroglancer.ts`** — Dual-layer trick for labels: segmentation layer (slice overlays + picking) + synthetic image layer with additive volume rendering and GLSL shader (discard label=0, render segments as semi-transparent blobs). `getImageLayer()` skips synthetic layer. `swapLayerSources` updates both layers by name for camera-preserving navigation.
+- **`frontend/src/lib/view-spec.ts`** (new) — `resolveViewSpec` reads `DEFAULT_VIEW` from node schemas, resolves graph-relative references to Zarr URLs from workflow cell output_meta. Pure function, no store dependencies.
+- **`frontend/src/components/cell-info-panel.tsx`** (new) — Info tab content. Shows cell status, segment count, output shape with axis labels, data type, total voxels. Node-type-agnostic.
+- **`frontend/src/components/workspace.tsx`** — Three-tab right panel (Config / Info / Chat). Info auto-activates on cell selection. Run button swaps to red Stop button while running.
+- **`frontend/src/stores/graph.ts`** — Handles `workflow_cancelled` event (resets running state).
+- **`frontend/src/lib/api.ts`** — `cancelWorkflow()` API call.
+- **`frontend/src/hooks/use-backend.ts`** — Routes `workflow_cancelled` to graph store.
+
+### Key architectural decisions
+
+- **Cellpose v3 over v4** — v4's SAM-based `cpsam` is a single 1.2 GB model with fixed internal resolution, making input downscaling ineffective. v3's UNet models (`cyto3` etc.) are smaller and proportionally faster with downscaled input.
+- **Dual-layer trick for 3D labels** — Neuroglancer doesn't volume-render segmentation layers. A second image layer with a custom shader provides 3D visibility while the segmentation layer handles slice overlays and picking.
+- **Cooperative cancellation** — `threading.Event` checked between items (not mid-inference). Clean, no process killing. Frontend toggles Run/Stop based on `running` state.
+- **Frontend-driven view spec resolution** — No per-click backend call. Node schemas provide layer templates; workflow state provides Zarr paths; frontend resolves locally.
+
+### Current state
+
+- End-to-end segmentation: add Segment3D, connect to DataLoader, run, see 3D colored labels overlaid on volume.
+- Fast sample navigation with camera preservation via layer-source swapping.
+- Stop button for long-running workflows.
+- Elapsed-time heartbeat during inference.
+- Info tab shows segment count and output metadata per cell.
+- Labels thumbnails composited over upstream volume MIP in workflow table.

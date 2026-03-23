@@ -35,7 +35,7 @@ class CozyNode(ABC):
     @classmethod
     def get_schema(cls) -> dict[str, Any]:
         """Return a JSON-serializable schema for this node type."""
-        return {
+        schema = {
             "type": cls.__name__,
             "category": cls.CATEGORY,
             "description": cls.DESCRIPTION,
@@ -44,3 +44,6 @@ class CozyNode(ABC):
             "function": cls.FUNCTION,
             "resources": cls.RESOURCES,
         }
+        if hasattr(cls, "DEFAULT_VIEW"):
+            schema["default_view"] = cls.DEFAULT_VIEW
+        return schema

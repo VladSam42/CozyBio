@@ -8,7 +8,7 @@ import { PerspectivePanel } from "neuroglancer/unstable/perspective_view/panel.j
 import { RefCounted } from "neuroglancer/unstable/util/disposable.js"
 import { removeChildren } from "neuroglancer/unstable/util/dom.js"
 import { TrackableBoolean } from "neuroglancer/unstable/trackable_boolean.js"
-import type { ViewerHandle, ViewerSnapshot, PanelId, VolumeMode } from "./types"
+import type { ViewerHandle, ViewerSnapshot, PanelId, VolumeMode, LayerSpec } from "./types"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -96,6 +96,18 @@ LAYOUTS.set("xy-xz-yz", {
 
 const VOLUME_MODE_MAP: Record<VolumeMode, number> = { off: 0, on: 1, max: 2, min: 3 }
 
+const LABELS_3D_SUFFIX = " (3D)"
+const LABELS_3D_SHADER = `\
+void main() {
+  float id = float(toRaw(getDataValue()));
+  if (id == 0.0) { emitRGBA(vec4(0.0)); return; }
+  float r = fract(sin(id * 127.1) * 43758.5453);
+  float g = fract(sin(id * 269.5) * 18462.3271);
+  float b = fract(sin(id * 419.2) * 27583.1459);
+  emitRGBA(vec4(r, g, b, 0.6));
+}
+`
+
 const PANEL_LAYOUT_MAP: Record<string, string> = {
   xy: "xy",
   xz: "xz",
@@ -151,6 +163,8 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
   let currentVolumeMode: VolumeMode = "max"
   let disposed = false
   let pendingSpatialAxes: string[] | null = null
+  let currentLayerStructure: Array<{ name: string; type: string }> = []
+  let currentLabelsVisible = true
 
   let positionCallback: ((pos: Record<string, number>) => void) | null = null
   let rafPending = false
@@ -190,8 +204,7 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
     viewer.displayDimensions.restoreState(axes)
     if (needsDimFix) {
       viewer.projectionScale.reset()
-      const managed = viewer.layerManager?.managedLayers?.[0]
-      const layer = managed?.layer
+      const layer = getImageLayer()
       if (layer?.volumeRenderingMode && currentVolumeMode !== "off") {
         layer.volumeRenderingMode.value = 0
         layer.volumeRenderingMode.value = VOLUME_MODE_MAP[currentVolumeMode]
@@ -201,8 +214,13 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
   viewer.coordinateSpace.changed.add(applyPendingSpatialAxes)
 
   function getImageLayer(): any | null {
-    const managed = viewer.layerManager?.managedLayers?.[0]
-    return managed?.layer ?? null
+    const layers = viewer.layerManager?.managedLayers
+    if (!layers) return null
+    for (const m of layers) {
+      if (m.name?.endsWith(LABELS_3D_SUFFIX)) continue
+      if (m.layer?.volumeRenderingMode !== undefined) return m.layer
+    }
+    return layers[0]?.layer ?? null
   }
 
   function getShaderControl(): any | null {
@@ -212,22 +230,73 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
 
   const handle: ViewerHandle = {
     setSource(zarrUrl: string, spatialAxes?: string[]) {
-      const layout = panelsToLayout(currentPanels)
+      handle.setLayers([{ name: "volume", url: zarrUrl, type: "image" }], spatialAxes)
+    },
+
+    setLayers(layers: LayerSpec[], spatialAxes?: string[]) {
+      currentLayerStructure = layers.map((l) => ({ name: l.name, type: l.type }))
       pendingSpatialAxes = spatialAxes?.length ? spatialAxes : null
+
+      const ngLayers: Record<string, unknown>[] = []
+      for (const l of layers) {
+        if (l.type === "labels") {
+          ngLayers.push({
+            type: "segmentation",
+            source: `zarr2://${l.url}`,
+            name: l.name,
+          })
+          ngLayers.push({
+            type: "image",
+            source: `zarr2://${l.url}`,
+            name: `${l.name}${LABELS_3D_SUFFIX}`,
+            volumeRendering: "on",
+            shader: LABELS_3D_SHADER,
+          })
+        } else {
+          ngLayers.push({
+            type: "image",
+            source: `zarr2://${l.url}`,
+            name: l.name,
+            volumeRendering: currentVolumeMode,
+          })
+        }
+      }
+
       viewer.state.restoreState({
         showAxisLines: false,
         showScaleBar: true,
         showSlices: true,
-        layers: [
-          {
-            type: "image",
-            source: `zarr2://${zarrUrl}`,
-            name: "volume",
-            volumeRendering: currentVolumeMode,
-          },
-        ],
-        layout,
+        layers: ngLayers,
+        layout: panelsToLayout(currentPanels),
       })
+      // Re-apply labels visibility after NG finishes creating managed layers
+      if (!currentLabelsVisible) {
+        requestAnimationFrame(() => {
+          const ml = viewer.layerManager?.managedLayers
+          if (ml) for (const m of ml) {
+            if (m.name?.endsWith(LABELS_3D_SUFFIX)) m.setVisible(false)
+          }
+        })
+      }
+    },
+
+    swapLayerSources(layers: LayerSpec[]): boolean {
+      if (layers.length !== currentLayerStructure.length) return false
+      for (let i = 0; i < layers.length; i++) {
+        if (layers[i].name !== currentLayerStructure[i].name) return false
+        if (layers[i].type !== currentLayerStructure[i].type) return false
+      }
+      const state = viewer.state.toJSON()
+      if (!state?.layers) return false
+      for (const l of layers) {
+        const src = `zarr2://${l.url}`
+        const seg = state.layers.find((s: any) => s.name === l.name)
+        if (seg) seg.source = src
+        const vol = state.layers.find((s: any) => s.name === `${l.name}${LABELS_3D_SUFFIX}`)
+        if (vol) vol.source = src
+      }
+      viewer.state.restoreState(state)
+      return true
     },
 
     setDimensionPosition(dim: string, value: number) {
@@ -275,8 +344,7 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
 
     setOpacity(opacity: number) {
       currentOpacity = opacity
-      const managed = viewer.layerManager?.managedLayers?.[0]
-      const layer = managed?.layer
+      const layer = getImageLayer()
       if (layer && "opacity" in layer) {
         ;(layer as any).opacity.value = opacity
       }
@@ -291,10 +359,20 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
 
     setVolumeMode(mode: VolumeMode) {
       currentVolumeMode = mode
-      const managed = viewer.layerManager?.managedLayers?.[0]
-      const layer = managed?.layer
+      const layer = getImageLayer()
       if (layer?.volumeRenderingMode) {
         layer.volumeRenderingMode.value = VOLUME_MODE_MAP[mode]
+      }
+    },
+
+    setLabelsVolumeVisible(visible: boolean) {
+      currentLabelsVisible = visible
+      const layers = viewer.layerManager?.managedLayers
+      if (!layers) return
+      for (const m of layers) {
+        if (m.name?.endsWith(LABELS_3D_SUFFIX)) {
+          m.setVisible(visible)
+        }
       }
     },
 

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react"
 import { fetchHealth } from "@/lib/api"
 import { useConnectionStore } from "@/stores/connection"
 import { useGraphStore } from "@/stores/graph"
+import { useWorkflowStore } from "@/stores/workflow"
 import { useProjectStore } from "@/stores/project"
 
 const HEALTH_INTERVAL = 5_000
@@ -45,7 +46,15 @@ export function useBackend() {
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data)
-          useGraphStore.getState().handleWsEvent(data)
+
+          // Route workflow-scoped execution events to the workflow store
+          if (data.workflow && data.item_id) {
+            useWorkflowStore.getState().handleWsEvent(data)
+          } else if (
+            ["node_executing", "node_cached", "node_executed", "node_progress", "execution_error", "execution_complete", "workflow_cancelled"].includes(data.type)
+          ) {
+            useGraphStore.getState().handleWsEvent(data)
+          }
 
           const type = data.type as string
           const ps = useProjectStore.getState()

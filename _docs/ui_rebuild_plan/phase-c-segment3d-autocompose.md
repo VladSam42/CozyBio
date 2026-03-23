@@ -44,3 +44,30 @@ At the end of Phase C, a user can:
 4. See distinct colors per segmented object in all viewer panels (cross-sections + 3D)
 5. See output thumbnails for segmentation (colored mask overlaid on volume MIP) in table cells
 6. See model-specific parameters show/hide when switching the model selector
+
+---
+
+## Implementation Summary
+
+### Cellpose Integration & API
+
+Shipped with **Cellpose v3** (`>=3,<4`). v4 was initially attempted but only ships the large SAM-based `cpsam` model (~1.2 GB, 20+ min inference on typical volumes). v3 provides fast UNet models (`cyto3`, `cyto2`, `cyto`, `nuclei`) where downscaling yields proportional speedups. Key API: `CellposeModel(model_type=name, gpu=gpu)` with `z_axis=0` for 3D data and 3-value return unpacking.
+
+`segment3d.py` exposes `cellpose_model` enum, `diameter`, `flow_threshold`, `cellprob_threshold`, `do_3D`, and `downscale` (1–8). Downscaling uses `scipy.ndimage.zoom` before inference and nearest-neighbor upscale after, cutting inference from minutes to seconds on large volumes.
+
+### 3D Volume Rendering of Segments
+
+Neuroglancer v2.41 doesn't support volume rendering on segmentation layers. Solved with a **dual-layer trick**: each `labels` spec emits both a `segmentation` layer (for slice overlays and segment picking) and a synthetic `image` layer with additive volume rendering and a GLSL shader that discards background (label=0) and renders segment voxels as semi-transparent blobs. `getImageLayer()` skips the synthetic layer so contrast controls still target the real image.
+
+### Progress & Cancellation
+
+- **Heartbeat thread** in `_run_cellpose`: daemon thread fires every 5s during `eval()`, sending elapsed-time progress messages ("Running segmentation... (1m 15s)").
+- **Stop button**: backend stores a `threading.Event` per running workflow. `POST /cancel` sets it; runner checks `cancel.is_set()` between items and emits `workflow_cancelled`. Frontend swaps the Run button for a red Stop button while running.
+
+### Info Tab
+
+New **Info** tab in the right-side panel (alongside Config and Chat). Auto-activates on cell selection. Displays cell status, segment count (`num_labels` from output_meta), output shape with axis labels, data type, and total voxel count. Designed to be node-type-agnostic — any node's output_meta fields are shown.
+
+### Auto-Compose View Specs
+
+`resolveViewSpec` in `frontend/src/lib/view-spec.ts` reads `DEFAULT_VIEW` from node schemas, resolves graph-relative references (`input.volume`) to concrete Zarr URLs using workflow cell output_meta, and constructs multi-layer ViewSpecs. `swapLayerSources` in the viewer handle diffs layer structure and swaps URLs without destroying camera state when navigating between samples.

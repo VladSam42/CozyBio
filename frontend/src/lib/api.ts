@@ -67,6 +67,13 @@ export interface NodeTypeSchema {
   outputs: string[]
   function: string
   resources: Record<string, number>
+  default_view?: {
+    layers: Array<{
+      name: string
+      type: "image" | "labels"
+      ref: string
+    }>
+  }
 }
 
 export async function fetchNodeTypes(): Promise<Record<string, NodeTypeSchema>> {
@@ -286,6 +293,21 @@ export async function deletePoolSample(
   }
 }
 
+export async function deletePoolSamples(
+  projectId: string,
+  sampleIds: string[],
+): Promise<void> {
+  const res = await fetch(`/api/projects/${projectId}/pool/delete-batch`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sample_ids: sampleIds }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to delete samples")
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Pool folders
 // ---------------------------------------------------------------------------
@@ -368,4 +390,291 @@ export async function fetchNodeOutput(
     throw new Error(err.detail || "No output found")
   }
   return res.json()
+}
+
+// ---------------------------------------------------------------------------
+// Workflows
+// ---------------------------------------------------------------------------
+
+export interface WorkflowSummary {
+  id: string
+  name: string
+  created: string
+}
+
+export interface WorkflowColumn {
+  node_id: string
+  type: string
+  name: string | null
+}
+
+export interface CellState {
+  status: "idle" | "running" | "complete" | "cached" | "error"
+  has_thumb: boolean
+  has_overrides: boolean
+  output_meta: Record<string, unknown> | null
+  error?: string | null
+}
+
+export interface WorkItem {
+  id: string
+  sample_id: string
+  sub_index: number | null
+  cells: Record<string, CellState>
+}
+
+export interface WorkflowState {
+  id: string
+  name: string
+  created: string
+  sample_ids: string[]
+  columns: WorkflowColumn[]
+  items: WorkItem[]
+}
+
+export interface RunScope {
+  scope?: "all" | "item" | "column" | "cell"
+  item_id?: string
+  node_id?: string
+}
+
+export type UpdateNodeData = {
+  params?: Record<string, unknown>
+  inputs?: Record<string, unknown>
+  name?: string | null
+  position?: { x: number; y: number }
+}
+
+export async function createWorkflow(
+  projectId: string,
+  sampleIds: string[],
+  name?: string,
+): Promise<WorkflowState> {
+  const body: Record<string, unknown> = { sample_ids: sampleIds }
+  if (name) body.name = name
+  const res = await fetch(`/api/projects/${projectId}/workflows`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to create workflow")
+  }
+  return res.json()
+}
+
+export async function fetchWorkflows(
+  projectId: string,
+): Promise<WorkflowSummary[]> {
+  const res = await fetch(`/api/projects/${projectId}/workflows`)
+  if (!res.ok) throw new Error("Failed to fetch workflows")
+  return res.json()
+}
+
+export async function fetchWorkflowState(
+  projectId: string,
+  workflowId: string,
+): Promise<WorkflowState> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}`,
+  )
+  if (!res.ok) throw new Error("Failed to fetch workflow state")
+  return res.json()
+}
+
+export async function renameWorkflow(
+  projectId: string,
+  workflowId: string,
+  name: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    },
+  )
+  if (!res.ok) throw new Error("Failed to rename workflow")
+}
+
+export async function deleteWorkflow(
+  projectId: string,
+  workflowId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}`,
+    { method: "DELETE" },
+  )
+  if (!res.ok) throw new Error("Failed to delete workflow")
+}
+
+export async function addWorkflowSamples(
+  projectId: string,
+  workflowId: string,
+  sampleIds: string[],
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/samples`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sample_ids: sampleIds }),
+    },
+  )
+  if (!res.ok) throw new Error("Failed to add samples to workflow")
+}
+
+export async function removeWorkflowSample(
+  projectId: string,
+  workflowId: string,
+  sampleId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/samples/${sampleId}`,
+    { method: "DELETE" },
+  )
+  if (!res.ok) throw new Error("Failed to remove sample from workflow")
+}
+
+export async function fetchWorkflowNodes(
+  projectId: string,
+  workflowId: string,
+): Promise<{ nodes: NodeInstance[]; diagnostics: Diagnostic[] }> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/nodes`,
+  )
+  if (!res.ok) throw new Error("Failed to fetch workflow nodes")
+  return res.json()
+}
+
+export async function createWorkflowNode(
+  projectId: string,
+  workflowId: string,
+  data: NodeInstance,
+): Promise<NodeInstance> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/nodes`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to create workflow node")
+  }
+  return res.json()
+}
+
+export async function updateWorkflowNode(
+  projectId: string,
+  workflowId: string,
+  nodeId: string,
+  data: UpdateNodeData,
+): Promise<NodeInstance> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/nodes/${nodeId}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    },
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to update workflow node")
+  }
+  return res.json()
+}
+
+export async function deleteWorkflowNode(
+  projectId: string,
+  workflowId: string,
+  nodeId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/nodes/${nodeId}`,
+    { method: "DELETE" },
+  )
+  if (!res.ok) throw new Error("Failed to delete workflow node")
+}
+
+export async function runWorkflow(
+  projectId: string,
+  workflowId: string,
+  scope?: RunScope,
+): Promise<RunResult> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/run`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(scope ?? {}),
+    },
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Workflow execution failed")
+  }
+  return res.json()
+}
+
+export async function cancelWorkflow(
+  projectId: string,
+  workflowId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/cancel`,
+    { method: "POST" },
+  )
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.detail || "Failed to cancel workflow")
+  }
+}
+
+export async function setOverride(
+  projectId: string,
+  workflowId: string,
+  itemId: string,
+  nodeId: string,
+  params: Record<string, unknown>,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/items/${itemId}/overrides/${nodeId}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ params }),
+    },
+  )
+  if (!res.ok) throw new Error("Failed to set override")
+}
+
+export async function fetchOverrides(
+  projectId: string,
+  workflowId: string,
+  itemId: string,
+): Promise<Record<string, Record<string, unknown>>> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/items/${itemId}/overrides`,
+  )
+  if (!res.ok) throw new Error("Failed to fetch overrides")
+  return res.json()
+}
+
+export async function clearOverride(
+  projectId: string,
+  workflowId: string,
+  itemId: string,
+  nodeId: string,
+): Promise<void> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/items/${itemId}/overrides/${nodeId}`,
+    { method: "DELETE" },
+  )
+  if (!res.ok) throw new Error("Failed to clear override")
 }

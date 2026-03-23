@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
   CheckCircle2,
@@ -8,11 +8,15 @@ import {
   Loader2,
   Plus,
   XCircle,
+  Workflow,
+  Pencil,
+  Trash2,
 } from "lucide-react"
 import { toast } from "sonner"
 import { useProjectStore, type PoolSample } from "@/stores/project"
 import { useViewerStore } from "@/stores/viewer"
-import { importPoolFile, openProjectFolder } from "@/lib/api"
+import { useWorkflowStore } from "@/stores/workflow"
+import { importPoolFile, openProjectFolder, deleteWorkflow, renameWorkflow } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import {
   ContextMenu,
@@ -104,16 +108,30 @@ function FolderRow({
 function SampleRow({
   sample,
   depth,
+  selected,
   onClick,
+  onDragStart,
 }: {
   sample: PoolSample
   depth: number
-  onClick: () => void
+  selected?: boolean
+  onClick: (e: React.MouseEvent) => void
+  onDragStart?: (e: React.DragEvent) => void
 }) {
   return (
     <button
       onClick={onClick}
-      className="flex w-full items-center gap-1.5 py-1 text-[11px] hover:bg-muted transition-colors"
+      draggable
+      onDragStart={(e) => {
+        onDragStart?.(e)
+        if (!e.defaultPrevented) {
+          e.dataTransfer.setData("text/sample-id", sample.sample_id)
+          e.dataTransfer.effectAllowed = "copy"
+        }
+      }}
+      className={`flex w-full items-center gap-1.5 py-1 text-[11px] transition-colors ${
+        selected ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+      }`}
       style={{ paddingLeft: `${depth * 16 + 8}px` }}
     >
       <FileImage className="size-3.5 shrink-0 text-muted-foreground" />
@@ -139,13 +157,28 @@ export function MasterTree() {
   const renameFolder = useProjectStore((s) => s.renameFolder)
   const deleteFolder = useProjectStore((s) => s.deleteFolder)
   const moveSample = useProjectStore((s) => s.moveSample)
+  const selectedPoolSamples = useProjectStore((s) => s.selectedPoolSamples)
+  const selectPoolSample = useProjectStore((s) => s.selectPoolSample)
+  const clearPoolSelection = useProjectStore((s) => s.clearPoolSelection)
+  const workflowList = useWorkflowStore((s) => s.workflowList)
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
+  const wfFetchList = useWorkflowStore((s) => s.fetchWorkflowList)
+  const wfSetActive = useWorkflowStore((s) => s.setActiveWorkflow)
+  const wfCreate = useWorkflowStore((s) => s.createWorkflow)
   const fileRef = useRef<HTMLInputElement>(null)
+  const treeRef = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState(false)
   const [poolExpanded, setPoolExpanded] = useState(true)
   const [wfExpanded, setWfExpanded] = useState(true)
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState("")
+  const [renamingWfId, setRenamingWfId] = useState<string | null>(null)
+  const [renameWfValue, setRenameWfValue] = useState("")
+
+  useEffect(() => {
+    if (projectId) wfFetchList(projectId)
+  }, [projectId, wfFetchList])
 
   const toggleFolder = useCallback((folderId: string) => {
     setExpandedFolders((prev) => {
@@ -266,6 +299,86 @@ export function MasterTree() {
     [projectId, fetchPool],
   )
 
+  const handleDeleteSelected = useCallback(async () => {
+    if (!projectId || selectedPoolSamples.size === 0) return
+    const { deletePoolSamples } = await import("@/lib/api")
+    try {
+      await deletePoolSamples(projectId, [...selectedPoolSamples])
+      clearPoolSelection()
+      fetchPool(projectId)
+    } catch (e) {
+      toast.error("Delete failed", {
+        description: e instanceof Error ? e.message : "Unknown error",
+      })
+    }
+  }, [projectId, selectedPoolSamples, clearPoolSelection, fetchPool])
+
+  const deleteSelectedRef = useRef(handleDeleteSelected)
+  deleteSelectedRef.current = handleDeleteSelected
+
+  useEffect(() => {
+    const el = treeRef.current
+    if (!el) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.key === "Backspace" || e.key === "Delete")) return
+      if (e.target && (e.target as HTMLElement).tagName === "INPUT") return
+      const sel = useProjectStore.getState().selectedPoolSamples
+      if (sel.size > 0) {
+        e.preventDefault()
+        deleteSelectedRef.current()
+      }
+    }
+    el.addEventListener("keydown", onKey)
+    return () => el.removeEventListener("keydown", onKey)
+  }, [])
+
+  const handleNewWorkflow = useCallback(
+    async (sampleIds?: string[]) => {
+      if (!projectId) return
+      const ids = sampleIds ?? samples.map((s) => s.sample_id)
+      if (ids.length === 0) { toast.error("No samples to create a workflow from"); return }
+      const wfId = await wfCreate(projectId, ids)
+      if (wfId) {
+        toast.success("Workflow created")
+      }
+    },
+    [projectId, samples, wfCreate],
+  )
+
+  const handleActivateWorkflow = useCallback(
+    async (wfId: string) => {
+      if (!projectId) return
+      await wfSetActive(projectId, wfId)
+    },
+    [projectId, wfSetActive],
+  )
+
+  const handleDeleteWorkflow = useCallback(
+    async (wfId: string) => {
+      if (!projectId) return
+      try {
+        await deleteWorkflow(projectId, wfId)
+        if (activeWorkflowId === wfId) useWorkflowStore.getState().deactivateWorkflow()
+        wfFetchList(projectId)
+      } catch (e) {
+        toast.error("Delete failed")
+      }
+    },
+    [projectId, activeWorkflowId, wfFetchList],
+  )
+
+  const handleRenameWfCommit = useCallback(async () => {
+    if (!projectId || !renamingWfId || !renameWfValue.trim()) {
+      setRenamingWfId(null)
+      return
+    }
+    try {
+      await renameWorkflow(projectId, renamingWfId, renameWfValue.trim())
+      wfFetchList(projectId)
+    } catch { /* ignore */ }
+    setRenamingWfId(null)
+  }, [projectId, renamingWfId, renameWfValue, wfFetchList])
+
   // Group samples by folder
   const folderSamples = new Map<string, PoolSample[]>()
   const rootSamples: PoolSample[] = []
@@ -280,9 +393,46 @@ export function MasterTree() {
     }
   }
 
+  // Flat ordered list of all visible sample IDs (for shift-click range)
+  const orderedSampleIds: string[] = []
+  for (const folder of poolFolders) {
+    if (expandedFolders.has(folder.id)) {
+      for (const s of folderSamples.get(folder.id) ?? []) orderedSampleIds.push(s.sample_id)
+    }
+  }
+  for (const s of rootSamples) orderedSampleIds.push(s.sample_id)
+
+  const handleSampleClick = useCallback(
+    (e: React.MouseEvent, sample: PoolSample) => {
+      if (e.metaKey || e.ctrlKey) {
+        selectPoolSample(sample.sample_id, "toggle", orderedSampleIds)
+      } else if (e.shiftKey) {
+        selectPoolSample(sample.sample_id, "range", orderedSampleIds)
+      } else {
+        selectPoolSample(sample.sample_id, "single", orderedSampleIds)
+        viewSample(sample)
+      }
+    },
+    [selectPoolSample, orderedSampleIds, viewSample],
+  )
+
+  const handleSampleDrag = useCallback(
+    (e: React.DragEvent, sample: PoolSample) => {
+      const ids = selectedPoolSamples.has(sample.sample_id)
+        ? [...selectedPoolSamples]
+        : [sample.sample_id]
+      e.dataTransfer.setData("text/sample-ids", ids.join(","))
+      e.dataTransfer.setData("text/sample-id", ids[0])
+      e.dataTransfer.effectAllowed = "copy"
+    },
+    [selectedPoolSamples],
+  )
+
   return (
     <div
-      className="flex h-full flex-col border-r bg-background"
+      ref={treeRef}
+      tabIndex={-1}
+      className="flex h-full flex-col border-r bg-background outline-none"
       onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
@@ -355,7 +505,17 @@ export function MasterTree() {
                     label="Pool"
                     expanded={poolExpanded}
                     onToggle={() => setPoolExpanded(!poolExpanded)}
-                  />
+                  >
+                    {selectedPoolSamples.size > 0 && (
+                      <span className="ml-auto flex items-center gap-1 text-[10px] font-normal normal-case tracking-normal">
+                        {selectedPoolSamples.size} sel
+                        <Trash2
+                          className="size-3 cursor-pointer text-destructive hover:text-destructive/80"
+                          onClick={(e) => { e.stopPropagation(); handleDeleteSelected() }}
+                        />
+                      </span>
+                    )}
+                  </SectionHeader>
                 </div>
               </ContextMenuTrigger>
               <ContextMenuContent>
@@ -366,6 +526,11 @@ export function MasterTree() {
                 <ContextMenuItem onClick={() => fileRef.current?.click()}>
                   <Plus className="size-3.5" />
                   Import Files
+                </ContextMenuItem>
+                <ContextMenuSeparator />
+                <ContextMenuItem onClick={() => handleNewWorkflow()}>
+                  <Workflow className="size-3.5" />
+                  New Workflow from All Samples
                 </ContextMenuItem>
               </ContextMenuContent>
             </ContextMenu>
@@ -433,11 +598,14 @@ export function MasterTree() {
                           currentFolderId={folder.id}
                           onMove={handleMoveSample}
                           onDelete={handleDeleteSample}
+                          onNewWorkflow={handleNewWorkflow}
                         >
                           <SampleRow
                             sample={s}
                             depth={2}
-                            onClick={() => viewSample(s)}
+                            selected={selectedPoolSamples.has(s.sample_id)}
+                            onClick={(e) => handleSampleClick(e, s)}
+                            onDragStart={(e) => handleSampleDrag(e, s)}
                           />
                         </SampleContextMenu>
                       ))}
@@ -453,11 +621,14 @@ export function MasterTree() {
                     currentFolderId={null}
                     onMove={handleMoveSample}
                     onDelete={handleDeleteSample}
+                    onNewWorkflow={handleNewWorkflow}
                   >
                     <SampleRow
                       sample={s}
                       depth={1}
-                      onClick={() => viewSample(s)}
+                      selected={selectedPoolSamples.has(s.sample_id)}
+                      onClick={(e) => handleSampleClick(e, s)}
+                      onDragStart={(e) => handleSampleDrag(e, s)}
                     />
                   </SampleContextMenu>
                 ))}
@@ -487,9 +658,67 @@ export function MasterTree() {
           onToggle={() => setWfExpanded(!wfExpanded)}
         />
         {wfExpanded && (
-          <p className="py-1 text-[10px] text-muted-foreground italic" style={{ paddingLeft: "24px" }}>
-            No workflows yet
-          </p>
+          <>
+            {workflowList.length === 0 && (
+              <p className="py-1 text-[10px] text-muted-foreground italic" style={{ paddingLeft: "24px" }}>
+                No workflows yet
+              </p>
+            )}
+            {workflowList.map((wf) => (
+              <ContextMenu key={wf.id}>
+                <ContextMenuTrigger asChild>
+                  <div>
+                    {renamingWfId === wf.id ? (
+                      <div className="flex items-center gap-1 py-0.5" style={{ paddingLeft: "24px" }}>
+                        <Workflow className="size-3.5 shrink-0 text-primary/70" />
+                        <input
+                          autoFocus
+                          className="h-5 flex-1 rounded border bg-background px-1 text-[11px] outline-none focus:ring-1 focus:ring-primary"
+                          value={renameWfValue}
+                          onChange={(e) => setRenameWfValue(e.target.value)}
+                          onBlur={handleRenameWfCommit}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") handleRenameWfCommit()
+                            if (e.key === "Escape") setRenamingWfId(null)
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      <button
+                        onClick={() => handleActivateWorkflow(wf.id)}
+                        className={`flex w-full items-center gap-1.5 py-1 text-[11px] hover:bg-muted transition-colors ${
+                          activeWorkflowId === wf.id ? "bg-accent font-medium" : ""
+                        }`}
+                        style={{ paddingLeft: "24px" }}
+                      >
+                        <Workflow className="size-3.5 shrink-0 text-primary/70" />
+                        <span className="truncate">{wf.name}</span>
+                      </button>
+                    )}
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem
+                    onClick={() => {
+                      setRenamingWfId(wf.id)
+                      setRenameWfValue(wf.name)
+                    }}
+                  >
+                    <Pencil className="size-3.5" />
+                    Rename
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    variant="destructive"
+                    onClick={() => handleDeleteWorkflow(wf.id)}
+                  >
+                    <Trash2 className="size-3.5" />
+                    Delete Workflow
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            ))}
+          </>
         )}
       </div>
     </div>
@@ -506,6 +735,7 @@ function SampleContextMenu({
   currentFolderId,
   onMove,
   onDelete,
+  onNewWorkflow,
   children,
 }: {
   sample: PoolSample
@@ -513,6 +743,7 @@ function SampleContextMenu({
   currentFolderId: string | null
   onMove: (sampleId: string, folderId: string | null) => void
   onDelete: (sampleId: string) => void
+  onNewWorkflow?: (sampleIds: string[]) => void
   children: React.ReactNode
 }) {
   const moveTargets = [
@@ -545,6 +776,16 @@ function SampleContextMenu({
             <ContextMenuSeparator />
           </>
         )}
+        {onNewWorkflow && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => onNewWorkflow([sample.sample_id])}>
+              <Workflow className="size-3.5" />
+              New Workflow
+            </ContextMenuItem>
+          </>
+        )}
+        <ContextMenuSeparator />
         <ContextMenuItem
           variant="destructive"
           onClick={() => onDelete(sample.sample_id)}

@@ -24,7 +24,9 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
+import { useWorkflowStore } from "@/stores/workflow"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
+import { setOverride as apiSetOverride, clearOverride as apiClearOverride, fetchOverrides } from "@/lib/api"
 
 function StatusLabel({ status }: { status?: NodeStatus }) {
   if (!status || status === "idle") return null
@@ -237,20 +239,62 @@ export function NodeConfigPanel() {
     [allDiags, selectedId],
   )
 
+  const selectedCell = useWorkflowStore((s) => s.selectedCell)
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
+  const isWorkflowContext = !!activeWorkflowId
+
   const [localParams, setLocalParams] = useState<Record<string, unknown>>({})
   const [localName, setLocalName] = useState("")
   const [dirty, setDirty] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
+  const [overrideState, setOverrideState] = useState<{
+    params: Record<string, unknown>
+    enabled: Set<string>
+    dirty: boolean
+  }>({ params: {}, enabled: new Set(), dirty: false })
+  const overrideParams = overrideState.params
+  const overrideEnabled = overrideState.enabled
+  const overrideDirty = overrideState.dirty
 
-  useEffect(() => {
+  const [prevSelectedId, setPrevSelectedId] = useState<string | null>(null)
+  if (selectedId !== prevSelectedId) {
+    setPrevSelectedId(selectedId)
     if (instance) {
       setLocalParams({ ...instance.params })
       setLocalName(instance.name ?? "")
       setDirty(false)
       setShowAdvanced(false)
     }
-  }, [instance])
+  }
+
+  const overrideCellKey = selectedCell
+    ? `${activeWorkflowId}:${selectedCell.itemId}:${selectedCell.nodeId}`
+    : null
+  const [prevOverrideCellKey, setPrevOverrideCellKey] = useState<string | null>(null)
+
+  if (overrideCellKey !== prevOverrideCellKey) {
+    setPrevOverrideCellKey(overrideCellKey)
+    if (!selectedCell || !activeWorkflowId) {
+      setOverrideState({ params: {}, enabled: new Set(), dirty: false })
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedCell || !projectId || !activeWorkflowId) return
+    const { itemId, nodeId: cellNodeId } = selectedCell
+    let cancelled = false
+    fetchOverrides(projectId, activeWorkflowId, itemId).then((data) => {
+      if (cancelled) return
+      const nodeOvr = data[cellNodeId]
+      setOverrideState(
+        nodeOvr && Object.keys(nodeOvr).length > 0
+          ? { params: nodeOvr, enabled: new Set(Object.keys(nodeOvr)), dirty: false }
+          : { params: {}, enabled: new Set(), dirty: false },
+      )
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [overrideCellKey, selectedCell, projectId, activeWorkflowId])
 
   const handleChange = useCallback(
     (key: string, value: unknown) => {
@@ -263,11 +307,12 @@ export function NodeConfigPanel() {
   const handleSave = useCallback(async () => {
     if (!projectId || !selectedId) return
     try {
+      const wfId = activeWorkflowId ?? undefined
       if (JSON.stringify(localParams) !== JSON.stringify(instance?.params ?? {})) {
-        await updateNodeParams(projectId, selectedId, localParams)
+        await updateNodeParams(projectId, selectedId, localParams, wfId)
       }
       if (localName !== (instance?.name ?? "")) {
-        await updateNodeName(projectId, selectedId, localName)
+        await updateNodeName(projectId, selectedId, localName, wfId)
       }
       setDirty(false)
       toast.success("Node saved")
@@ -276,12 +321,33 @@ export function NodeConfigPanel() {
         description: e instanceof Error ? e.message : "Unknown error",
       })
     }
-  }, [projectId, selectedId, localParams, localName, instance?.params, instance?.name, updateNodeParams, updateNodeName])
+  }, [projectId, selectedId, localParams, localName, instance, updateNodeParams, updateNodeName, activeWorkflowId])
+
+  const handleSaveOverrides = useCallback(async () => {
+    if (!projectId || !activeWorkflowId || !selectedCell) return
+    const { itemId, nodeId } = selectedCell
+    try {
+      if (overrideEnabled.size === 0) {
+        await apiClearOverride(projectId, activeWorkflowId, itemId, nodeId)
+      } else {
+        const params: Record<string, unknown> = {}
+        for (const key of overrideEnabled) {
+          params[key] = overrideParams[key]
+        }
+        await apiSetOverride(projectId, activeWorkflowId, itemId, nodeId, params)
+      }
+      setOverrideState((s) => ({ ...s, dirty: false }))
+      toast.success("Override saved")
+      useWorkflowStore.getState().refreshState(projectId)
+    } catch {
+      toast.error("Failed to save override")
+    }
+  }, [projectId, activeWorkflowId, selectedCell, overrideEnabled, overrideParams])
 
   const handleDelete = useCallback(async () => {
     if (!projectId || !selectedId) return
-    await removeNode(projectId, selectedId)
-  }, [projectId, selectedId, removeNode])
+    await removeNode(projectId, selectedId, activeWorkflowId ?? undefined)
+  }, [projectId, selectedId, removeNode, activeWorkflowId])
 
   if (!selectedId || !instance) {
     return null
@@ -396,6 +462,8 @@ export function NodeConfigPanel() {
                 for (const [key, spec] of Object.entries(allInputs)) {
                   const [typeName, opts] = spec as [string, Record<string, unknown>]
                   if (CONNECTABLE.has(typeName)) continue
+                  // Hide pool_sample fields in workflow context
+                  if (isWorkflowContext && opts?.widget === "pool_sample") continue
                   if (opts?.advanced) {
                     advancedEntries.push([key, [typeName, opts]])
                   } else {
@@ -446,6 +514,74 @@ export function NodeConfigPanel() {
                   </>
                 )
               })()}
+          </div>
+        )}
+
+        {/* Override section: visible when a workflow cell is selected */}
+        {isWorkflowContext && selectedCell && selectedCell.nodeId === selectedId && schema && !isUnknown && (
+          <div className="mt-4 border-t pt-3">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Overrides for {selectedCell.itemId}
+            </p>
+            <div className="flex flex-col gap-3">
+              {(() => {
+                const CONNECTABLE = new Set(["IMAGE", "LABELS", "TABLE"])
+                const allInputs = { ...schema.inputs.required, ...schema.inputs.optional }
+                return Object.entries(allInputs).map(([key, spec]) => {
+                  const [typeName, opts] = spec as [string, Record<string, unknown>]
+                  if (CONNECTABLE.has(typeName)) return null
+                  if (opts?.widget === "pool_sample") return null
+                  const isEnabled = overrideEnabled.has(key)
+                  const label = (opts?.label as string) ?? key
+                  return (
+                    <div key={key} className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs">{label}</Label>
+                        <Switch
+                          checked={isEnabled}
+                          onCheckedChange={(checked) => {
+                            setOverrideState((s) => {
+                              const next = new Set(s.enabled)
+                              const params = { ...s.params }
+                              if (checked) {
+                                next.add(key)
+                                params[key] = localParams[key]
+                              } else {
+                                next.delete(key)
+                              }
+                              return { params, enabled: next, dirty: true }
+                            })
+                          }}
+                        />
+                      </div>
+                      {isEnabled && (
+                        <FieldRenderer
+                          fieldKey={key}
+                          typeName={typeName}
+                          opts={opts}
+                          value={overrideParams[key]}
+                          localParams={overrideParams}
+                          handleChange={(k, v) => {
+                            setOverrideState((s) => ({
+                              ...s,
+                              params: { ...s.params, [k]: v },
+                              dirty: true,
+                            }))
+                          }}
+                        />
+                      )}
+                    </div>
+                  )
+                })
+              })()}
+            </div>
+            {overrideDirty && (
+              <div className="mt-2 flex justify-end">
+                <Button size="sm" onClick={handleSaveOverrides}>
+                  Save Override
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

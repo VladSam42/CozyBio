@@ -71,6 +71,7 @@ class CozyNode(ABC):
     EXPORTS: ClassVar[dict[str, dict[str, str]]] = {}
     DESCRIPTION: ClassVar[str] = ""
     OUTPUT_NODE: ClassVar[bool] = False
+    DEFAULT_VIEW: ClassVar[dict[str, Any]]  # Optional — viewer layer template
 
     @classmethod
     def cache_extra(cls, *, project_root: Path, **params) -> str | None:
@@ -84,7 +85,7 @@ class CozyNode(ABC):
     @classmethod
     def get_schema(cls) -> dict[str, Any]:
         """Return a JSON-serializable schema for this node type."""
-        return {
+        schema = {
             "type": cls.__name__,
             "category": cls.CATEGORY,
             "description": cls.DESCRIPTION,
@@ -93,7 +94,12 @@ class CozyNode(ABC):
             "function": cls.FUNCTION,
             "resources": cls.RESOURCES,
         }
+        if hasattr(cls, "DEFAULT_VIEW"):
+            schema["default_view"] = cls.DEFAULT_VIEW
+        return schema
 ```
+
+`DEFAULT_VIEW` is optional. When present, it declares how the explorer should display this node's output using graph-relative references (e.g. `"input.volume"`, `"output.0"`). The frontend resolves these at runtime into concrete multi-layer ViewSpecs. Nodes without `DEFAULT_VIEW` fall back to single-layer image display.
 
 Why a base class instead of bare duck-typing (ComfyUI's approach):
 - **Validation at registration** — the registry can verify required attributes exist before the node is ever used, catching errors at startup rather than mid-execution.

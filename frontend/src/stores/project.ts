@@ -36,12 +36,16 @@ interface ProjectState {
   poolFolders: PoolFolder[]
   poolAssignments: Record<string, string>
   importProgress: Map<string, ImportStatus>
+  selectedPoolSamples: Set<string>
+  lastSelectedSampleId: string | null
 
   setCurrentProject: (project: Project | null) => void
   setPoolSamples: (samples: PoolSample[]) => void
   fetchPool: (projectId: string) => Promise<void>
   setImportStatus: (key: string, status: ImportStatus) => void
   clearImportProgress: () => void
+  selectPoolSample: (id: string, mode: "single" | "toggle" | "range", orderedIds: string[]) => void
+  clearPoolSelection: () => void
 
   createFolder: (projectId: string, name: string) => Promise<PoolFolder | null>
   renameFolder: (projectId: string, folderId: string, name: string) => Promise<void>
@@ -55,6 +59,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   poolFolders: [],
   poolAssignments: {},
   importProgress: new Map(),
+  selectedPoolSamples: new Set(),
+  lastSelectedSampleId: null,
 
   setCurrentProject: (project) => {
     set({
@@ -88,6 +94,33 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
   },
 
   clearImportProgress: () => set({ importProgress: new Map() }),
+
+  selectPoolSample(id, mode, orderedIds) {
+    set((s) => {
+      if (mode === "single") {
+        return { selectedPoolSamples: new Set([id]), lastSelectedSampleId: id }
+      }
+      if (mode === "toggle") {
+        const next = new Set(s.selectedPoolSamples)
+        if (next.has(id)) next.delete(id)
+        else next.add(id)
+        return { selectedPoolSamples: next, lastSelectedSampleId: id }
+      }
+      // range
+      const anchor = s.lastSelectedSampleId
+      if (!anchor) return { selectedPoolSamples: new Set([id]), lastSelectedSampleId: id }
+      const a = orderedIds.indexOf(anchor)
+      const b = orderedIds.indexOf(id)
+      if (a < 0 || b < 0) return { selectedPoolSamples: new Set([id]), lastSelectedSampleId: id }
+      const lo = Math.min(a, b)
+      const hi = Math.max(a, b)
+      const next = new Set(s.selectedPoolSamples)
+      for (let i = lo; i <= hi; i++) next.add(orderedIds[i])
+      return { selectedPoolSamples: next, lastSelectedSampleId: id }
+    })
+  },
+
+  clearPoolSelection: () => set({ selectedPoolSamples: new Set(), lastSelectedSampleId: null }),
 
   async createFolder(projectId, name) {
     try {

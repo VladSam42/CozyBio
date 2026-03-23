@@ -2,8 +2,21 @@ export type PanelId = "xy" | "xz" | "yz" | "3d"
 
 export type VolumeMode = "off" | "max" | "min" | "on"
 
+export interface LayerSpec {
+  name: string
+  url: string
+  type: "image" | "labels"
+}
+
 export interface ViewerHandle {
   setSource(zarrUrl: string, spatialAxes?: string[]): void
+
+  /** Set all layers at once (image + segmentation). Full rebuild. */
+  setLayers(layers: LayerSpec[], spatialAxes?: string[]): void
+
+  /** Swap layer source URLs without destroying camera state.
+   *  Returns false if structure doesn't match (caller should fall back to setLayers). */
+  swapLayerSources(layers: LayerSpec[]): boolean
 
   setDimensionPosition(dim: string, value: number): void
   getPosition(): Record<string, number>
@@ -17,6 +30,7 @@ export interface ViewerHandle {
 
   setPanels(panels: Set<PanelId>): void
   setVolumeMode(mode: VolumeMode): void
+  setLabelsVolumeVisible(visible: boolean): void
 
   showScreenshotDialog(): void
   captureCanvas(): Promise<Blob | null>

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -8,6 +9,23 @@ from pathlib import Path
 from typing import Any
 
 COZYBIO_ROOT = Path.home() / ".cozybio"
+
+
+def slugify(name: str, fallback: str = "item") -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower())
+    return slug.strip("-") or fallback
+
+
+def atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with open(fd, "w") as f:
+            json.dump(data, f, indent=2)
+        Path(tmp).replace(path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 PROJECTS_ROOT = COZYBIO_ROOT / "projects"
 REGISTRY_PATH = COZYBIO_ROOT / "projects.json"
 
@@ -30,14 +48,7 @@ def _load_registry() -> dict[str, str]:
 def _save_registry(registry: dict[str, str]) -> None:
     global _registry_cache
     COZYBIO_ROOT.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=COZYBIO_ROOT, suffix=".tmp")
-    try:
-        with open(fd, "w") as f:
-            json.dump(registry, f, indent=2)
-        Path(tmp).replace(REGISTRY_PATH)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    atomic_write_json(REGISTRY_PATH, registry)
     _registry_cache = registry
 
 
@@ -69,17 +80,10 @@ def write_json(
     project_id: str, logical_path: str, data: dict[str, Any], *, atomic: bool = True
 ) -> None:
     path = resolve_path(project_id, logical_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     if atomic:
-        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-        try:
-            with open(fd, "w") as f:
-                json.dump(data, f, indent=2)
-            Path(tmp).replace(path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        atomic_write_json(path, data)
     else:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2))
 
 
@@ -192,9 +196,9 @@ def _normalize_node(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def list_nodes(project_id: str) -> list[dict[str, Any]]:
-    """Read all node instance JSON files from the project's nodes/ directory."""
-    nodes_dir = resolve_path(project_id, "nodes")
+def list_nodes(project_id: str, *, graph_dir: str = "nodes") -> list[dict[str, Any]]:
+    """Read all node instance JSON files from the given graph directory."""
+    nodes_dir = resolve_path(project_id, graph_dir)
     if not nodes_dir.is_dir():
         return []
     result = []
@@ -204,16 +208,16 @@ def list_nodes(project_id: str) -> list[dict[str, Any]]:
     return result
 
 
-def read_node(project_id: str, node_id: str) -> dict[str, Any]:
-    return _normalize_node(read_json(project_id, f"nodes/{node_id}.json"))
+def read_node(project_id: str, node_id: str, *, graph_dir: str = "nodes") -> dict[str, Any]:
+    return _normalize_node(read_json(project_id, f"{graph_dir}/{node_id}.json"))
 
 
-def write_node(project_id: str, node_id: str, data: dict[str, Any]) -> None:
-    write_json(project_id, f"nodes/{node_id}.json", data)
+def write_node(project_id: str, node_id: str, data: dict[str, Any], *, graph_dir: str = "nodes") -> None:
+    write_json(project_id, f"{graph_dir}/{node_id}.json", data)
 
 
-def delete_node(project_id: str, node_id: str) -> None:
-    path = resolve_path(project_id, f"nodes/{node_id}.json")
+def delete_node(project_id: str, node_id: str, *, graph_dir: str = "nodes") -> None:
+    path = resolve_path(project_id, f"{graph_dir}/{node_id}.json")
     if not path.exists():
         raise FileNotFoundError(f"Node not found: {node_id}")
     path.unlink()

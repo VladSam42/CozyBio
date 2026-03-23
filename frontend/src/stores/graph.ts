@@ -7,6 +7,11 @@ import {
   updateNode as apiUpdateNode,
   deleteNode as apiDeleteNode,
   runGraph as apiRunGraph,
+  runWorkflow as apiRunWorkflow,
+  fetchWorkflowNodes,
+  createWorkflowNode,
+  updateWorkflowNode,
+  deleteWorkflowNode,
   type NodeTypeSchema,
   type NodeInstance,
 } from "@/lib/api"
@@ -15,6 +20,7 @@ import { useDiagnosticsStore } from "@/stores/diagnostics"
 import { useViewerStore } from "@/stores/viewer"
 import { buildNodeViewSpec } from "@/lib/view-spec"
 import { useProjectStore } from "@/stores/project"
+import { useWorkflowStore } from "@/stores/workflow"
 
 export type NodeStatus = "idle" | "running" | "complete" | "cached" | "error"
 
@@ -29,33 +35,37 @@ interface GraphState {
   running: boolean
 
   fetchNodeTypes: () => Promise<void>
-  fetchNodes: (projectId: string) => Promise<void>
-  addNode: (projectId: string, type: string) => Promise<void>
+  fetchNodes: (projectId: string, workflowId?: string) => Promise<void>
+  addNode: (projectId: string, type: string, workflowId?: string) => Promise<void>
   updateNodeParams: (
     projectId: string,
     nodeId: string,
     params: Record<string, unknown>,
+    workflowId?: string,
   ) => Promise<void>
   updateNodeName: (
     projectId: string,
     nodeId: string,
     name: string,
+    workflowId?: string,
   ) => Promise<void>
   updateNodePosition: (
     projectId: string,
     nodeId: string,
     position: { x: number; y: number },
+    workflowId?: string,
   ) => Promise<void>
   updateNodeInputs: (
     projectId: string,
     nodeId: string,
     inputs: Record<string, unknown>,
+    workflowId?: string,
   ) => Promise<void>
-  removeNode: (projectId: string, nodeId: string) => Promise<void>
+  removeNode: (projectId: string, nodeId: string, workflowId?: string) => Promise<void>
   setSelectedNode: (nodeId: string | null) => void
   setNodes: (nodes: Node[]) => void
   setEdges: (edges: Edge[]) => void
-  rerunNode: (projectId: string, nodeId: string) => Promise<void>
+  rerunNode: (projectId: string, nodeId: string, workflowId?: string) => Promise<void>
   runGraph: (projectId: string) => Promise<void>
   handleWsEvent: (event: Record<string, unknown>) => void
 }
@@ -116,8 +126,10 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({ nodeSchemas: schemas })
   },
 
-  async fetchNodes(projectId: string) {
-    const { nodes: instances, diagnostics } = await fetchNodes(projectId)
+  async fetchNodes(projectId: string, workflowId?: string) {
+    const { nodes: instances, diagnostics } = workflowId
+      ? await fetchWorkflowNodes(projectId, workflowId)
+      : await fetchNodes(projectId)
 
     const backendDiags = diagnostics.map(({ node_id, ...rest }) => ({
       ...rest,
@@ -148,7 +160,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     })
   },
 
-  async addNode(projectId: string, type: string) {
+  async addNode(projectId: string, type: string, workflowId?: string) {
     _nodeCounter++
     const id = `${type.toLowerCase()}_${_nodeCounter}`
     const inst: NodeInstance = { id, type, params: {}, inputs: {} }
@@ -162,25 +174,37 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       }
     }
 
-    await apiCreateNode(projectId, inst)
+    if (workflowId) {
+      await createWorkflowNode(projectId, workflowId, inst)
+    } else {
+      await apiCreateNode(projectId, inst)
+    }
 
     set((s) => ({
       nodeInstances: { ...s.nodeInstances, [id]: inst },
       nodes: [...s.nodes, instanceToFlowNode(inst, s.nodes.length)],
       selectedNodeId: id,
     }))
+
+    if (workflowId) {
+      useWorkflowStore.getState().refreshState(projectId)
+    }
   },
 
-  async updateNodeParams(projectId, nodeId, params) {
-    const updated = await apiUpdateNode(projectId, nodeId, { params })
+  async updateNodeParams(projectId, nodeId, params, workflowId?) {
+    const updated = workflowId
+      ? await updateWorkflowNode(projectId, workflowId, nodeId, { params })
+      : await apiUpdateNode(projectId, nodeId, { params })
     set((s) => ({
       nodeInstances: { ...s.nodeInstances, [nodeId]: updated },
       nodeStatuses: { ...s.nodeStatuses, [nodeId]: "idle" },
     }))
   },
 
-  async updateNodeName(projectId, nodeId, name) {
-    const updated = await apiUpdateNode(projectId, nodeId, { name })
+  async updateNodeName(projectId, nodeId, name, workflowId?) {
+    const updated = workflowId
+      ? await updateWorkflowNode(projectId, workflowId, nodeId, { name })
+      : await apiUpdateNode(projectId, nodeId, { name })
     set((s) => ({
       nodeInstances: { ...s.nodeInstances, [nodeId]: updated },
       nodes: s.nodes.map((n) =>
@@ -191,19 +215,29 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     }))
   },
 
-  async updateNodePosition(projectId, nodeId, position) {
-    await apiUpdateNode(projectId, nodeId, { position })
+  async updateNodePosition(projectId, nodeId, position, workflowId?) {
+    if (workflowId) {
+      await updateWorkflowNode(projectId, workflowId, nodeId, { position })
+    } else {
+      await apiUpdateNode(projectId, nodeId, { position })
+    }
   },
 
-  async updateNodeInputs(projectId, nodeId, inputs) {
-    const updated = await apiUpdateNode(projectId, nodeId, { inputs })
+  async updateNodeInputs(projectId, nodeId, inputs, workflowId?) {
+    const updated = workflowId
+      ? await updateWorkflowNode(projectId, workflowId, nodeId, { inputs })
+      : await apiUpdateNode(projectId, nodeId, { inputs })
     set((s) => ({
       nodeInstances: { ...s.nodeInstances, [nodeId]: updated },
     }))
   },
 
-  async removeNode(projectId, nodeId) {
-    await apiDeleteNode(projectId, nodeId)
+  async removeNode(projectId, nodeId, workflowId?) {
+    if (workflowId) {
+      await deleteWorkflowNode(projectId, workflowId, nodeId)
+    } else {
+      await apiDeleteNode(projectId, nodeId)
+    }
     set((s) => {
       const { [nodeId]: _, ...rest } = s.nodeInstances
       return {
@@ -215,6 +249,9 @@ export const useGraphStore = create<GraphState>((set, get) => ({
         selectedNodeId: s.selectedNodeId === nodeId ? null : s.selectedNodeId,
       }
     })
+    if (workflowId) {
+      useWorkflowStore.getState().refreshState(projectId)
+    }
   },
 
   setSelectedNode(nodeId) {
@@ -229,15 +266,20 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     set({ edges })
   },
 
-  async rerunNode(projectId, nodeId) {
+  async rerunNode(projectId, nodeId, workflowId?) {
     const inst = get().nodeInstances[nodeId]
     if (!inst) return
-    await apiUpdateNode(projectId, nodeId, { params: inst.params })
-    set((s) => ({
-      nodeInstances: { ...s.nodeInstances, [nodeId]: { ...inst, status: "idle", cache_key: null, output_meta: null, error: null } },
-      nodeStatuses: { ...s.nodeStatuses, [nodeId]: "idle" },
-    }))
-    await get().runGraph(projectId)
+    if (workflowId) {
+      await updateWorkflowNode(projectId, workflowId, nodeId, { params: inst.params })
+      await apiRunWorkflow(projectId, workflowId, { scope: "column", node_id: nodeId })
+    } else {
+      await apiUpdateNode(projectId, nodeId, { params: inst.params })
+      set((s) => ({
+        nodeInstances: { ...s.nodeInstances, [nodeId]: { ...inst, status: "idle", cache_key: null, output_meta: null, error: null } },
+        nodeStatuses: { ...s.nodeStatuses, [nodeId]: "idle" },
+      }))
+      await get().runGraph(projectId)
+    }
   },
 
   async runGraph(projectId) {
@@ -334,6 +376,11 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       case "execution_complete":
         set({ running: false, nodeProgress: {} })
         toast.success("Execution complete")
+        break
+
+      case "workflow_cancelled":
+        set({ running: false, nodeProgress: {} })
+        toast("Execution cancelled")
         break
     }
   },

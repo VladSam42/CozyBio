@@ -30,6 +30,11 @@ class DataLoader(CozyNode):
     FUNCTION = "load"
     CATEGORY = "loaders"
     DESCRIPTION = "Load a sample from the pool. Zero-copy — references pool Zarr directly."
+    DEFAULT_VIEW = {
+        "layers": [
+            {"name": "Volume", "type": "image", "ref": "output.0"},
+        ]
+    }
 
     @classmethod
     def cache_extra(cls, *, project_root: Path, sample_id: str = "", **_: Any) -> str:

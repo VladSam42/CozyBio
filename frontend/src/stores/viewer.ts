@@ -26,10 +26,12 @@ interface ViewerState {
   contrastMax: number
   opacity: number
   volumeMode: VolumeMode
+  labelsVolumeVisible: boolean
   position: Record<string, number>
   playing: boolean
 
   setViewSpec: (spec: ViewSpec | null) => void
+  swapViewSpec: (spec: ViewSpec) => void
   setContrast: (min: number, max: number) => void
   setOpacity: (opacity: number) => void
   togglePanel: (panel: PanelId) => void
@@ -38,19 +40,55 @@ interface ViewerState {
   setDimensionPosition: (dim: string, value: number) => void
   togglePlayback: () => void
   setVolumeMode: (mode: VolumeMode) => void
+  setLabelsVolumeVisible: (visible: boolean) => void
   reset: () => void
 }
+
+// ---------------------------------------------------------------------------
+// Persist viewer layout preferences to localStorage
+// ---------------------------------------------------------------------------
+
+const PREFS_KEY = "cozy:viewer-prefs"
+
+interface ViewerPrefs {
+  activePanels: PanelId[]
+  volumeMode: VolumeMode
+  labelsVolumeVisible: boolean
+}
+
+function loadPrefs(): Partial<ViewerPrefs> {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    return raw ? JSON.parse(raw) : {}
+  } catch {
+    return {}
+  }
+}
+
+function savePrefs(s: ViewerState) {
+  try {
+    const p: ViewerPrefs = {
+      activePanels: [...s.activePanels],
+      volumeMode: s.volumeMode,
+      labelsVolumeVisible: s.labelsVolumeVisible,
+    }
+    localStorage.setItem(PREFS_KEY, JSON.stringify(p))
+  } catch {}
+}
+
+const prefs = loadPrefs()
 
 export const useViewerStore = create<ViewerState>((set, get) => ({
   viewSpec: null,
   loading: false,
   error: null,
 
-  activePanels: new Set<PanelId>(["xy", "3d"]),
+  activePanels: new Set<PanelId>(prefs.activePanels ?? ["xy", "3d"]),
   contrastMin: 0,
   contrastMax: 255,
   opacity: 1,
-  volumeMode: "max",
+  volumeMode: prefs.volumeMode ?? "max",
+  labelsVolumeVisible: prefs.labelsVolumeVisible ?? true,
   position: {},
   playing: false,
 
@@ -61,17 +99,24 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
     }
     const hasZ = spec.meta?.axes.includes("z") ?? false
     const [cMin, cMax] = spec.meta ? dtypeRange(spec.meta.dtype) : [0, 255]
+    const zPanels: PanelId[] = ["xz", "yz", "3d"]
+    const kept = [...get().activePanels].filter(
+      (p) => hasZ || !zPanels.includes(p),
+    )
     set({
       viewSpec: spec,
       error: null,
-      activePanels: new Set<PanelId>(hasZ ? ["xy", "3d"] : ["xy"]),
+      activePanels: new Set<PanelId>(kept.length ? kept : ["xy"]),
       contrastMin: cMin,
       contrastMax: cMax,
       opacity: 1,
       position: {},
       playing: false,
-      volumeMode: "max",
     })
+  },
+
+  swapViewSpec(spec) {
+    set({ viewSpec: spec, error: null })
   },
 
   setContrast: (min, max) => set({ contrastMin: min, contrastMax: max }),
@@ -95,6 +140,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
     set((s) => ({ position: { ...s.position, [dim]: value } })),
   togglePlayback: () => set((s) => ({ playing: !s.playing })),
   setVolumeMode: (mode) => set({ volumeMode: mode }),
+  setLabelsVolumeVisible: (visible) => set({ labelsVolumeVisible: visible }),
 
   reset: () =>
     set({
@@ -104,3 +150,14 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       playing: false,
     }),
 }))
+
+// Auto-save preferences when relevant fields change
+useViewerStore.subscribe((state, prev) => {
+  if (
+    state.activePanels !== prev.activePanels ||
+    state.volumeMode !== prev.volumeMode ||
+    state.labelsVolumeVisible !== prev.labelsVolumeVisible
+  ) {
+    savePrefs(state)
+  }
+})
