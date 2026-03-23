@@ -224,12 +224,21 @@ export const useGraphStore = create<GraphState>((set, get) => ({
   },
 
   async updateNodeInputs(projectId, nodeId, inputs, workflowId?) {
+    set((s) => ({
+      nodeInstances: {
+        ...s.nodeInstances,
+        [nodeId]: { ...s.nodeInstances[nodeId], inputs },
+      },
+    }))
     const updated = workflowId
       ? await updateWorkflowNode(projectId, workflowId, nodeId, { inputs })
       : await apiUpdateNode(projectId, nodeId, { inputs })
     set((s) => ({
       nodeInstances: { ...s.nodeInstances, [nodeId]: updated },
     }))
+    if (workflowId) {
+      useWorkflowStore.getState().refreshState(projectId)
+    }
   },
 
   async removeNode(projectId, nodeId, workflowId?) {

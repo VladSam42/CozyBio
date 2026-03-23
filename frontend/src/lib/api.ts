@@ -72,6 +72,7 @@ export interface NodeTypeSchema {
       name: string
       type: "image" | "labels"
       ref: string
+      optional?: boolean
     }>
   }
 }
@@ -677,4 +678,43 @@ export async function clearOverride(
     { method: "DELETE" },
   )
   if (!res.ok) throw new Error("Failed to clear override")
+}
+
+// ---------------------------------------------------------------------------
+// Measurements
+// ---------------------------------------------------------------------------
+
+export interface TableData {
+  columns: string[]
+  rows: (number | string | null)[][]
+}
+
+export async function fetchTableData(
+  projectId: string,
+  workflowId: string,
+  itemId: string,
+  nodeId: string,
+): Promise<TableData> {
+  const res = await fetch(
+    `/api/projects/${projectId}/workflows/${workflowId}/items/${itemId}/${nodeId}/table`,
+  )
+  if (!res.ok) throw new Error("Failed to fetch table data")
+  return res.json()
+}
+
+export function getExportUrl(
+  projectId: string,
+  workflowId: string,
+  nodeId: string,
+): string {
+  return `/api/projects/${projectId}/workflows/${workflowId}/export/${nodeId}`
+}
+
+export function getItemCsvUrl(
+  projectId: string,
+  workflowId: string,
+  itemId: string,
+  nodeId: string,
+): string {
+  return `/api/projects/${projectId}/workflows/${workflowId}/items/${itemId}/${nodeId}/measurements.csv`
 }

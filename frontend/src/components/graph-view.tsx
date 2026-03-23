@@ -110,11 +110,17 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
     (status === "complete" || status === "cached") &&
     schema?.outputs.some((t: string) => t === "IMAGE" || t === "LABELS")
 
-  const hasConnectableInputs =
-    schema &&
-    Object.values(schema.inputs.required ?? {}).some(
-      ([typeName]: [string, unknown]) => CONNECTABLE_TYPES.has(typeName),
-    )
+  const connectableInputs = useMemo(() => {
+    if (!schema) return []
+    const all = { ...schema.inputs.required, ...schema.inputs.optional }
+    return Object.entries(all)
+      .filter(([, [type]]) => CONNECTABLE_TYPES.has(type as string))
+      .map(([key, [type, opts]]) => ({
+        key,
+        type: type as string,
+        label: (opts as Record<string, unknown> | undefined)?.label as string ?? key,
+      }))
+  }, [schema])
   const hasOutputs = schema && schema.outputs.length > 0
 
   const handleView = async () => {
@@ -144,17 +150,41 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <div
-          className={`min-w-[180px] rounded-lg border bg-card px-3 py-2.5 shadow-sm transition-shadow ${borderClass} ${
+          className={`relative min-w-[180px] rounded-lg border bg-card py-2.5 pr-3 shadow-sm transition-shadow ${
+            connectableInputs.length >= 2 ? "min-h-[64px] pl-12" : "pl-3"
+          } ${borderClass} ${
             isSelected ? "ring-2 ring-primary" : ""
           } ${isUnknown ? "opacity-60" : ""}`}
         >
-          {hasConnectableInputs && (
+          {connectableInputs.length === 1 && (
             <Handle
               type="target"
+              id={connectableInputs[0].key}
               position={Position.Left}
               className="size-2.5! border-2! bg-muted-foreground/30!"
             />
           )}
+          {connectableInputs.length >= 2 &&
+            connectableInputs.map((inp, i) => {
+              const pct = ((i + 1) / (connectableInputs.length + 1)) * 100
+              return (
+                <div key={inp.key}>
+                  <Handle
+                    type="target"
+                    id={inp.key}
+                    position={Position.Left}
+                    style={{ top: `${pct}%` }}
+                    className="size-2.5! border-2! bg-muted-foreground/30!"
+                  />
+                  <span
+                    className="pointer-events-none absolute text-[9px] text-muted-foreground"
+                    style={{ top: `${pct}%`, left: 14, transform: "translateY(-50%)" }}
+                  >
+                    {inp.label}
+                  </span>
+                </div>
+              )
+            })}
           <div className="flex items-center gap-2">
             {isUnknown ? (
               <AlertTriangle className="size-3.5 text-red-500" />
@@ -372,17 +402,35 @@ export function GraphView() {
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!projectId || !connection.source || !connection.target) return
-      const targetInst = nodeInstances[connection.target]
-      if (!targetInst) return
+      const gState = useGraphStore.getState()
+      const targetInst = gState.nodeInstances[connection.target]
+      const sourceInst = gState.nodeInstances[connection.source]
+      if (!targetInst || !sourceInst) return
 
-      const schema = useGraphStore.getState().nodeSchemas[targetInst.type]
-      if (!schema) return
+      const targetSchema = gState.nodeSchemas[targetInst.type]
+      const sourceSchema = gState.nodeSchemas[sourceInst.type]
+      if (!targetSchema || !sourceSchema) return
 
-      const allInputs = { ...schema.inputs.required, ...schema.inputs.optional }
-      const connectableKey = Object.entries(allInputs).find(
-        ([, [typeName]]) => CONNECTABLE_TYPES.has(typeName as string),
-      )?.[0]
-      if (!connectableKey) return
+      const sourceType = sourceSchema.outputs[0]
+      if (!sourceType) return
+
+      const allInputs = { ...targetSchema.inputs.required, ...targetSchema.inputs.optional }
+
+      let connectableKey: string | undefined
+      if (connection.targetHandle) {
+        const entry = allInputs[connection.targetHandle]
+        if (!entry || entry[0] !== sourceType) return
+        connectableKey = connection.targetHandle
+      } else {
+        const existingInputKeys = new Set(Object.keys(targetInst.inputs ?? {}))
+        connectableKey = Object.entries(allInputs).find(
+          ([key, [typeName]]) =>
+            CONNECTABLE_TYPES.has(typeName as string) &&
+            typeName === sourceType &&
+            !existingInputKeys.has(key),
+        )?.[0]
+        if (!connectableKey) return
+      }
 
       const newInputs = {
         ...targetInst.inputs,
@@ -395,11 +443,12 @@ export function GraphView() {
         id: `${connection.source}->${connection.target}:${connectableKey}`,
         source: connection.source,
         target: connection.target,
+        targetHandle: connectableKey,
         type: "smoothstep",
       }
       setEdges([...edges, newEdge])
     },
-    [projectId, activeWorkflowId, nodeInstances, edges, setEdges, updateNodeInputs],
+    [projectId, activeWorkflowId, edges, setEdges, updateNodeInputs],
   )
 
   const onEdgesDelete = useCallback(

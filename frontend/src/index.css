@@ -96,4 +96,22 @@
   .neuroglancer-display-dimensions-widget {
     display: none !important;
   }
+
+  .scrollbar-visible::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-visible::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-visible::-webkit-scrollbar-thumb {
+    background: oklch(0.5 0.02 250 / 0.3);
+    border-radius: 3px;
+  }
+  .scrollbar-visible::-webkit-scrollbar-thumb:hover {
+    background: oklch(0.5 0.02 250 / 0.5);
+  }
+  .scrollbar-visible {
+    scrollbar-width: thin;
+  }
 }

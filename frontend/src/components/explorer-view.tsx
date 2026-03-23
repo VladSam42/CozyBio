@@ -313,6 +313,12 @@ export function ExplorerView() {
     handleRef.current?.setLabelsVolumeVisible(labelsVolumeVisible)
   }, [labelsVolumeVisible, viewSpec])
 
+  // Sync segment selection → viewer
+  const selectedSegmentId = useViewerStore((s) => s.selectedSegmentId)
+  useEffect(() => {
+    handleRef.current?.selectSegment(selectedSegmentId)
+  }, [selectedSegmentId])
+
   const dimDebounceRef = useRef<ReturnType<typeof setTimeout>>()
   const handleDimChange = useCallback(
     (dim: string, value: number) => {

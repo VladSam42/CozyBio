@@ -35,7 +35,6 @@ function metaFromOutput(m: Record<string, unknown> | null): ViewSpec["meta"] {
 export function canSwapSpec(a: ViewSpec, b: ViewSpec): boolean {
   if (a.layers.length !== b.layers.length) return false
   for (let i = 0; i < a.layers.length; i++) {
-    if (a.layers[i].name !== b.layers[i].name) return false
     if (a.layers[i].type !== b.layers[i].type) return false
   }
   return true
@@ -92,19 +91,27 @@ export function resolveViewSpec(
         inputRef && typeof inputRef === "object" && "node" in (inputRef as Record<string, unknown>)
           ? (inputRef as { node: string }).node
           : null
-      if (!upstreamNodeId) return null
+      if (!upstreamNodeId) {
+        if (tmpl.optional) continue
+        return null
+      }
       const upstreamCell = item.cells[upstreamNodeId]
       layerMeta = upstreamCell?.output_meta ?? null
       zarrPath = layerMeta?.zarr_path as string | undefined
     }
 
-    if (!zarrPath) return null
+    if (!zarrPath) {
+      if (tmpl.optional) continue
+      return null
+    }
     layers.push({ name: tmpl.name, url: buildZarrUrl(projectId, zarrPath), type: tmpl.type })
 
     if (tmpl.type === "image" && !imageMeta && layerMeta) {
       imageMeta = layerMeta
     }
   }
+
+  if (layers.length === 0) return null
 
   return { layers, meta: metaFromOutput(imageMeta) }
 }

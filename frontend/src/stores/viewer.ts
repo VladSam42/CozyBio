@@ -29,9 +29,11 @@ interface ViewerState {
   labelsVolumeVisible: boolean
   position: Record<string, number>
   playing: boolean
+  selectedSegmentId: number | null
 
   setViewSpec: (spec: ViewSpec | null) => void
   swapViewSpec: (spec: ViewSpec) => void
+  selectSegment: (id: number | null) => void
   setContrast: (min: number, max: number) => void
   setOpacity: (opacity: number) => void
   togglePanel: (panel: PanelId) => void
@@ -91,10 +93,13 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
   labelsVolumeVisible: prefs.labelsVolumeVisible ?? true,
   position: {},
   playing: false,
+  selectedSegmentId: null,
+
+  selectSegment: (id) => set({ selectedSegmentId: id }),
 
   setViewSpec(spec) {
     if (!spec) {
-      set({ viewSpec: null, error: null, position: {}, playing: false })
+      set({ viewSpec: null, error: null, position: {}, playing: false, selectedSegmentId: null })
       return
     }
     const hasZ = spec.meta?.axes.includes("z") ?? false

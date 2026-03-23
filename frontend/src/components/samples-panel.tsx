@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useCallback, useMemo, useState } from "react"
 import {
   Grid3X3,
   Loader2,
@@ -6,17 +6,21 @@ import {
   AlertCircle,
   Clock,
   Trash2,
+  Download,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react"
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
 import { useWorkflowStore } from "@/stores/workflow"
 import { useProjectStore } from "@/stores/project"
 import { useGraphStore } from "@/stores/graph"
-import { runWorkflow } from "@/lib/api"
+import { runWorkflow, getExportUrl, getItemCsvUrl } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 const STATUS_ICON: Record<string, React.ReactNode> = {
@@ -37,16 +41,69 @@ export function SamplesPanel() {
   const removeSample = useWorkflowStore((s) => s.removeSample)
   const addSamples = useWorkflowStore((s) => s.addSamples)
 
-  const grouped = useMemo(() => {
+  const nodeSchemas = useGraphStore((s) => s.nodeSchemas)
+
+  const [sortConfig, setSortConfig] = useState<{
+    nodeId: string; direction: "asc" | "desc"
+  } | null>(null)
+
+  const hasTableColumn = useMemo(() => {
+    if (!state) return false
+    return state.columns.some((col) => nodeSchemas[col.type]?.outputs?.includes("TABLE"))
+  }, [state, nodeSchemas])
+
+  const sortedItems = useMemo(() => {
     if (!state) return []
-    const groups: Map<string, typeof state.items> = new Map()
-    for (const item of state.items) {
+    if (!sortConfig) return state.items
+    return [...state.items].sort((a, b) => {
+      const aCell = a.cells[sortConfig.nodeId]?.output_meta
+      const bCell = b.cells[sortConfig.nodeId]?.output_meta
+      const aVal = ((aCell?.num_objects ?? aCell?.num_labels ?? Infinity) as number)
+      const bVal = ((bCell?.num_objects ?? bCell?.num_labels ?? Infinity) as number)
+      return sortConfig.direction === "asc" ? aVal - bVal : bVal - aVal
+    })
+  }, [state, sortConfig])
+
+  const grouped = useMemo(() => {
+    if (sortConfig) {
+      return sortedItems.map((item) =>
+        [item.sample_id, [item]] as [string, typeof sortedItems],
+      )
+    }
+    const groups: Map<string, typeof sortedItems> = new Map()
+    for (const item of sortedItems) {
       const key = item.sample_id
       if (!groups.has(key)) groups.set(key, [])
       groups.get(key)!.push(item)
     }
     return Array.from(groups.entries())
-  }, [state])
+  }, [sortedItems, sortConfig])
+
+  const toggleSort = useCallback((nodeId: string) => {
+    setSortConfig((prev) => {
+      if (prev?.nodeId !== nodeId) return { nodeId, direction: "asc" }
+      if (prev.direction === "asc") return { nodeId, direction: "desc" }
+      return null
+    })
+  }, [])
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    const tag = (document.activeElement?.tagName ?? "").toUpperCase()
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return
+    if (document.activeElement?.hasAttribute("contenteditable")) return
+
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return
+    if (!selectedCell || !state) return
+    e.preventDefault()
+
+    const currentIdx = sortedItems.findIndex((i) => i.id === selectedCell.itemId)
+    if (currentIdx < 0) return
+    const nextIdx = e.key === "ArrowDown"
+      ? Math.min(currentIdx + 1, sortedItems.length - 1)
+      : Math.max(currentIdx - 1, 0)
+    if (nextIdx === currentIdx) return
+    selectCell(sortedItems[nextIdx].id, selectedCell.nodeId)
+  }, [selectedCell, state, sortedItems, selectCell])
 
   const createWorkflow = useWorkflowStore((s) => s.createWorkflow)
 
@@ -112,13 +169,32 @@ export function SamplesPanel() {
         <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
           {state.name}
         </span>
-        <span className="text-[10px] text-muted-foreground">
-          {state.items.length} items · {state.columns.length} steps
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-muted-foreground">
+            {state.items.length} items · {state.columns.length} steps
+          </span>
+          {hasTableColumn && projectId && wfId && state.columns
+            .filter((col) => nodeSchemas[col.type]?.outputs?.includes("TABLE"))
+            .map((col) => (
+              <button
+                key={col.node_id}
+                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                onClick={() => window.open(getExportUrl(projectId, wfId, col.node_id))}
+                title={`Export all ${col.name || col.type} measurements`}
+              >
+                <Download className="size-3" />
+                Export
+              </button>
+            ))}
+        </div>
       </div>
 
       {/* Table */}
-      <div className="flex-1 overflow-auto">
+      <div
+        className="flex-1 overflow-auto"
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+      >
         <table className="w-full border-collapse text-[11px]">
           <thead className="sticky top-0 z-10 bg-muted/80 backdrop-blur">
             <tr>
@@ -128,8 +204,18 @@ export function SamplesPanel() {
               {state.columns.map((col) => (
                 <ContextMenu key={col.node_id}>
                   <ContextMenuTrigger asChild>
-                    <th className="h-7 border-b border-l px-2 text-left font-medium text-muted-foreground whitespace-nowrap">
-                      {col.name || col.type}
+                    <th
+                      className="h-7 border-b border-l px-2 text-left font-medium text-muted-foreground whitespace-nowrap cursor-pointer select-none hover:bg-muted/50"
+                      onClick={() => toggleSort(col.node_id)}
+                    >
+                      <span className="flex items-center gap-0.5">
+                        {col.name || col.type}
+                        {sortConfig?.nodeId === col.node_id && (
+                          sortConfig.direction === "asc"
+                            ? <ChevronUp className="size-3" />
+                            : <ChevronDown className="size-3" />
+                        )}
+                      </span>
                     </th>
                   </ContextMenuTrigger>
                   <ContextMenuContent>
@@ -196,6 +282,11 @@ export function SamplesPanel() {
                                   loading="lazy"
                                 />
                               )}
+                              {!cell?.has_thumb && cell?.output_meta?.num_objects != null && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  {cell.output_meta.num_objects as number} objects
+                                </span>
+                              )}
                               {cell?.has_overrides && (
                                 <span className="size-1.5 rounded-full bg-amber-400" title="Has overrides" />
                               )}
@@ -236,6 +327,24 @@ export function SamplesPanel() {
                         Re-run selected cell
                       </ContextMenuItem>
                     )}
+                    {(() => {
+                      if (selectedCell?.itemId !== item.id || !selectedCell?.nodeId || !projectId || !wfId) return null
+                      const selCol = state.columns.find((c) => c.node_id === selectedCell.nodeId)
+                      const selCell = item.cells[selectedCell.nodeId]
+                      if (!selCol || !nodeSchemas[selCol.type]?.outputs?.includes("TABLE")) return null
+                      if (selCell?.status !== "complete" && selCell?.status !== "cached") return null
+                      return (
+                        <>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem
+                            onClick={() => window.open(getItemCsvUrl(projectId, wfId, item.id, selectedCell.nodeId))}
+                          >
+                            <Download className="size-3.5" />
+                            Download CSV
+                          </ContextMenuItem>
+                        </>
+                      )
+                    })()}
                   </ContextMenuContent>
                 </ContextMenu>
               )),

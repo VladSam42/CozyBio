@@ -52,7 +52,7 @@ def _save_registry(registry: dict[str, str]) -> None:
     _registry_cache = registry
 
 
-def _project_root(project_id: str) -> Path:
+def project_root(project_id: str) -> Path:
     registry = _load_registry()
     if project_id in registry:
         return Path(registry[project_id])
@@ -64,7 +64,7 @@ def resolve_path(project_id: str, logical_path: str) -> Path:
 
     Raises ValueError if the resolved path escapes the project directory.
     """
-    root = _project_root(project_id)
+    root = project_root(project_id)
     resolved = (root / logical_path).resolve()
     if not resolved.is_relative_to(root.resolve()):
         raise ValueError(f"Path traversal blocked: {logical_path}")
@@ -159,14 +159,14 @@ def get_project(project_id: str) -> dict[str, Any]:
 
     meta = read_json(project_id, "cozybio.json")
     meta["id"] = project_id
-    meta["pool_samples"] = list_pool_samples(_project_root(project_id))
+    meta["pool_samples"] = list_pool_samples(project_root(project_id))
     meta["outputs"] = list_dir(project_id, "outputs")
     return meta
 
 
 def delete_project(project_id: str) -> None:
     """Remove a project from the registry and delete its directory."""
-    root = _project_root(project_id)
+    root = project_root(project_id)
     if not root.exists():
         raise FileNotFoundError(f"Project not found: {project_id}")
     shutil.rmtree(root)

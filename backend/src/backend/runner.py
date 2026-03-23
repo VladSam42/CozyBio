@@ -81,7 +81,7 @@ def run_graph(
     send_event: Callable[[dict], None] | None = None,
 ) -> None:
     """Execute all nodes in the project sequentially with caching."""
-    project_root = storage._project_root(project_id)
+    project_root = storage.project_root(project_id)
     instances = storage.list_nodes(project_id)
     if not instances:
         return
@@ -320,10 +320,10 @@ def _has_output(
     meta = cell.get("output_meta")
     if not meta:
         return False
-    # Zero-copy node: output_meta has zarr_path pointing into pool
     if "zarr_path" in meta and Path(meta["zarr_path"]).exists():
         return True
-    # Compute node: output lives under items/{item_id}/{node_id}/
+    if "csv_path" in meta and Path(meta["csv_path"]).exists():
+        return True
     item_out = project_root / "workflows" / workflow_id / "items" / item_id / node_id
     return (item_out / "data.zarr").exists() or (item_out / "batch").exists()
 
@@ -388,7 +388,7 @@ def run_workflow(
     """Execute a workflow: iterate nodes (topo-sorted), then items per node."""
     from backend import workflow as wf_mod
 
-    project_root = storage._project_root(project_id)
+    project_root = storage.project_root(project_id)
     graph_dir = f"workflows/{workflow_id}/graph"
     recipe_nodes = storage.list_nodes(project_id, graph_dir=graph_dir)
     if not recipe_nodes:
@@ -540,7 +540,9 @@ def _run_item(
 
         # --- Thumbnail ---
         if result and result[0] and not (isinstance(result[0], dict) and result[0].get("expand")):
-            if "LABELS" in cls.RETURN_TYPES:
+            if "TABLE" in cls.RETURN_TYPES:
+                pass
+            elif "LABELS" in cls.RETURN_TYPES:
                 _generate_labels_thumbnail(
                     output_dir, result[0], node, outputs, iid, root_sample_ids,
                 )

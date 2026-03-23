@@ -283,19 +283,21 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
     swapLayerSources(layers: LayerSpec[]): boolean {
       if (layers.length !== currentLayerStructure.length) return false
       for (let i = 0; i < layers.length; i++) {
-        if (layers[i].name !== currentLayerStructure[i].name) return false
         if (layers[i].type !== currentLayerStructure[i].type) return false
       }
       const state = viewer.state.toJSON()
       if (!state?.layers) return false
-      for (const l of layers) {
-        const src = `zarr2://${l.url}`
-        const seg = state.layers.find((s: any) => s.name === l.name)
-        if (seg) seg.source = src
-        const vol = state.layers.find((s: any) => s.name === `${l.name}${LABELS_3D_SUFFIX}`)
-        if (vol) vol.source = src
+      for (let i = 0; i < layers.length; i++) {
+        const oldName = currentLayerStructure[i].name
+        const newName = layers[i].name
+        const src = `zarr2://${layers[i].url}`
+        const seg = state.layers.find((s: any) => s.name === oldName)
+        if (seg) { seg.source = src; seg.name = newName }
+        const vol = state.layers.find((s: any) => s.name === `${oldName}${LABELS_3D_SUFFIX}`)
+        if (vol) { vol.source = src; vol.name = `${newName}${LABELS_3D_SUFFIX}` }
       }
       viewer.state.restoreState(state)
+      currentLayerStructure = layers.map((l) => ({ name: l.name, type: l.type }))
       return true
     },
 
@@ -373,6 +375,22 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
         if (m.name?.endsWith(LABELS_3D_SUFFIX)) {
           m.setVisible(visible)
         }
+      }
+    },
+
+    selectSegment(segmentId: number | null) {
+      const layers = viewer.layerManager?.managedLayers
+      if (!layers) return
+      for (const m of layers) {
+        const layer = m.layer
+        if (!layer?.segmentSelectionState) continue
+        if (m.name?.endsWith(LABELS_3D_SUFFIX)) continue
+        if (segmentId !== null) {
+          layer.segmentSelectionState.set(BigInt(segmentId))
+        } else {
+          layer.segmentSelectionState.set(null)
+        }
+        break
       }
     },
 

@@ -31,6 +31,7 @@ export interface ViewerHandle {
   setPanels(panels: Set<PanelId>): void
   setVolumeMode(mode: VolumeMode): void
   setLabelsVolumeVisible(visible: boolean): void
+  selectSegment(segmentId: number | null): void
 
   showScreenshotDialog(): void
   captureCanvas(): Promise<Blob | null>
