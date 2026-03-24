@@ -415,6 +415,7 @@ export interface CellState {
   has_overrides: boolean
   output_meta: Record<string, unknown> | null
   error?: string | null
+  cache_key?: string | null
 }
 
 export interface WorkItem {

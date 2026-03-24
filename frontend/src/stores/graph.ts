@@ -98,6 +98,7 @@ function buildEdges(instances: NodeInstance[]): Edge[] {
           id: `${ref.node}->${inst.id}:${key}`,
           source: ref.node,
           target: inst.id,
+          targetHandle: key,
           type: "smoothstep",
         })
       }

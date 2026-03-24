@@ -109,13 +109,18 @@ export function SamplesPanel() {
 
   async function handleDrop(e: React.DragEvent) {
     e.preventDefault()
-    const sampleId = e.dataTransfer.getData("text/sample-id")
-    if (!sampleId || !projectId) return
+    const multi = e.dataTransfer.getData("text/sample-ids")
+    const ids = multi ? multi.split(",").filter(Boolean) : []
+    if (ids.length === 0) {
+      const single = e.dataTransfer.getData("text/sample-id")
+      if (single) ids.push(single)
+    }
+    if (ids.length === 0 || !projectId) return
     if (!wfId) {
-      const newWfId = await createWorkflow(projectId, [sampleId])
+      const newWfId = await createWorkflow(projectId, ids)
       if (newWfId) useGraphStore.getState().fetchNodes(projectId, newWfId)
     } else {
-      await addSamples(projectId, [sampleId])
+      await addSamples(projectId, ids)
     }
   }
 
@@ -276,7 +281,7 @@ export function SamplesPanel() {
                               {cell ? STATUS_ICON[cell.status] ?? STATUS_ICON.idle : STATUS_ICON.idle}
                               {cell?.has_thumb && projectId && (
                                 <img
-                                  src={`/api/zarr/${projectId}/workflows/${wfId}/items/${item.id}/${col.node_id}/thumb.png`}
+                                  src={`/api/zarr/${projectId}/workflows/${wfId}/items/${item.id}/${col.node_id}/thumb.png?v=${cell.cache_key ?? ""}`}
                                   alt=""
                                   className="size-16 rounded-sm object-cover"
                                   loading="lazy"

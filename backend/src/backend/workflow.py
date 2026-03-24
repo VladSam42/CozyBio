@@ -165,6 +165,7 @@ def get_workflow_state(
                 "has_overrides": nid in overrides_data and bool(overrides_data[nid]),
                 "output_meta": cell.get("output_meta"),
                 "error": cell.get("error"),
+                "cache_key": cell.get("cache_key"),
             }
 
         items.append({

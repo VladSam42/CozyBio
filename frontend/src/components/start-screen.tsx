@@ -49,7 +49,7 @@ export function StartScreen() {
         <Dna className="size-12 text-foreground" />
         <h1 className="text-2xl font-bold tracking-tight">CozyBio</h1>
         <p className="text-sm text-muted-foreground">
-          3D microscopy analysis, made simple.
+          AI for biology made simple.
         </p>
       </div>
 

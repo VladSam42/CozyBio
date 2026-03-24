@@ -50,3 +50,26 @@ At the end of Phase D, a user can:
 9. Sort the workflow table by object count
 10. Filter to show only flagged or errored items
 11. Click "Export All" to download a merged CSV with measurements from all samples
+
+---
+
+## Implemented (Mar 2026)
+
+Phase D was implemented with a scope adjustment: measurement + table/review UX + export shipped, while validation/flagging workflow was intentionally skipped for this demo.
+
+### What shipped
+
+- **`MeasureObjects3D` node (backend)** with required `labels` input and optional `intensity` input, configurable metric toggles, and per-item `measurements.csv` output.
+- **Measurement API router** in `backend/src/backend/routers/measurements.py` with endpoints for:
+  - per-cell parsed table JSON,
+  - per-cell CSV download,
+  - merged workflow-level CSV export.
+- **Workflow runner support for TABLE outputs** including cache detection for `csv_path` so completed measurement nodes do not re-run unnecessarily.
+- **Measurement panel UI** in `cell-info-panel.tsx`: sortable per-object table, row -> segment highlight in Neuroglancer, and usable horizontal scrolling for wide tables.
+- **Workflow table export actions** in `samples-panel.tsx`: per-cell CSV from context menu + toolbar "Export" for merged CSV.
+- **Graph wiring improvements for multi-input nodes** in `graph-view.tsx` + `graph.ts`: typed target-handle resolution, clearer handle labels, and state update fixes to avoid connection races.
+- **Viewer swap stability fixes** (`view-spec.ts`, `neuroglancer.ts`) to preserve camera/orientation when moving between compatible cells/nodes.
+
+### Not shipped in this phase
+
+- Review state machine / approve-flag keyboard workflow from the original draft plan.

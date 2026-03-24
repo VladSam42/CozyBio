@@ -104,3 +104,30 @@ Restructured the entire workspace layout, built the sample pool with import-time
 - Elapsed-time heartbeat during inference.
 - Info tab shows segment count and output metadata per cell.
 - Labels thumbnails composited over upstream volume MIP in workflow table.
+
+## Phase D: MeasureObjects3D + Measurement Panel + Export
+
+### Backend
+
+- **`nodes/measurement/measure_objects.py`** (new) — `MeasureObjects3D` node for per-object 3D measurements from labels, with optional intensity-driven stats and configurable metric toggles. Writes per-item `measurements.csv` and exposes object count in `output_meta`.
+- **`nodes/measurement/__init__.py`** + **`nodes/__init__.py`** — Node registration for `MeasureObjects3D`.
+- **`backend/src/backend/routers/measurements.py`** + router registration in **`backend/src/backend/main.py`** — Modular measurement endpoints for cell table JSON, per-cell CSV, and merged workflow export CSV.
+- **`backend/src/backend/runner.py`** — TABLE-aware output handling and cache recognition via `csv_path` existence check.
+- **`backend/src/backend/storage.py`** — `project_root` made public and call sites updated for cleaner API boundaries.
+
+### Frontend
+
+- **`frontend/src/components/cell-info-panel.tsx`** — Measurement table view for TABLE cells (sortable columns, row selection -> segment highlight, improved horizontal scroll UX).
+- **`frontend/src/components/samples-panel.tsx`** — Export actions (per-cell CSV + workflow-level export), object count display, and stable sorting behavior.
+- **`frontend/src/components/graph-view.tsx`** + **`frontend/src/stores/graph.ts`** — Robust multi-input wiring (typed handle targeting, race-condition fixes, better input-handle labeling/layout).
+- **`frontend/src/lib/api.ts`** — Measurement API client methods and table data types.
+- **`frontend/src/lib/view-spec.ts`** + **`frontend/src/lib/viewer/neuroglancer.ts`** + **`frontend/src/stores/workflow.ts`/`viewer.ts`** — Viewer-state preservation and segment-selection integration for measurement row interactions.
+- **`frontend/src/index.css`** — Always-visible thin scrollbar utility used by the measurement table.
+
+### Key outcomes
+
+- End-to-end pipeline shipped: **DataLoader -> Segment3D -> MeasureObjects3D**.
+- Users can inspect per-object metrics in-app and export per-item or all-item measurement CSVs.
+- Segment highlighting from measurement rows works in the 3D viewer.
+- Column ordering and viewer navigation regressions discovered during rollout were fixed.
+- Original review/flag validation flow from the draft plan was intentionally deferred for this demo scope.

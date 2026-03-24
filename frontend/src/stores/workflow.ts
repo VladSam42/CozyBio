@@ -37,7 +37,7 @@ interface WorkflowStoreState {
   clearSelection: () => void
   handleWsEvent: (event: Record<string, unknown>) => void
 
-  getNodeAggregateStatus: (nodeId: string) => "idle" | "partial" | "complete" | "error"
+  getNodeAggregateStatus: (nodeId: string) => "idle" | "running" | "partial" | "complete" | "error"
 }
 
 export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
@@ -153,8 +153,10 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
     const type = event.type as string
 
     if (!itemId || !nodeId) {
-      if (type === "execution_complete") {
-        toast.success("Workflow execution complete")
+      if (type === "execution_complete" || type === "workflow_cancelled") {
+        useGraphStore.setState({ running: false, nodeProgress: {} })
+        if (type === "execution_complete") toast.success("Workflow execution complete")
+        else toast("Execution cancelled")
         const projectId = useProjectStore.getState().currentProject?.id
         if (projectId) get().refreshState(projectId)
       }
@@ -202,14 +204,17 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
 
     let complete = 0
     let hasError = false
+    let hasRunning = false
     for (const item of state.items) {
       const cell = item.cells[nodeId]
       if (!cell || cell.status === "idle") continue
+      if (cell.status === "running") hasRunning = true
       if (cell.status === "error") hasError = true
       if (cell.status === "complete" || cell.status === "cached") complete++
     }
 
     if (hasError) return "error"
+    if (hasRunning) return "running"
     if (complete === state.items.length) return "complete"
     if (complete > 0) return "partial"
     return "idle"

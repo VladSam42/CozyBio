@@ -11,8 +11,10 @@ import {
   type Edge,
   type Connection,
   type OnNodesChange,
+  type OnEdgesChange,
   type ReactFlowInstance,
   applyNodeChanges,
+  applyEdgeChanges,
 } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import {
@@ -90,7 +92,8 @@ function CozyNodeComponent({ data, id }: NodeProps<Node>) {
     s.activeWorkflowId ? s.getNodeAggregateStatus(id) : null,
   )
   const status: NodeStatus | undefined =
-    wfAggStatus === "partial" ? "running"
+    wfAggStatus === "running" ? "running"
+    : wfAggStatus === "partial" ? "cached"
     : wfAggStatus === "complete" ? "complete"
     : wfAggStatus === "error" ? "error"
     : wfAggStatus === "idle" && activeWorkflowId ? undefined
@@ -380,6 +383,11 @@ export function GraphView() {
     [nodes, setNodes],
   )
 
+  const onEdgesChange: OnEdgesChange = useCallback(
+    (changes) => setEdges(applyEdgeChanges(changes, edges)),
+    [edges, setEdges],
+  )
+
   const onNodeClick = useCallback(
     (_: React.MouseEvent, node: Node) => setSelectedNode(node.id),
     [setSelectedNode],
@@ -474,6 +482,70 @@ export function GraphView() {
     [projectId, activeWorkflowId, nodeInstances, updateNodeInputs],
   )
 
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      if (!projectId || !newConnection.source || !newConnection.target) return
+      const gState = useGraphStore.getState()
+
+      const oldInputKey = oldEdge.targetHandle
+      if (!oldInputKey) return
+
+      const sourceInst = gState.nodeInstances[newConnection.source]
+      const targetInst = gState.nodeInstances[newConnection.target]
+      if (!sourceInst || !targetInst) return
+
+      const sourceSchema = gState.nodeSchemas[sourceInst.type]
+      const targetSchema = gState.nodeSchemas[targetInst.type]
+      if (!sourceSchema || !targetSchema) return
+
+      const sourceType = sourceSchema.outputs[0]
+      if (!sourceType) return
+
+      const allInputDefs = { ...targetSchema.inputs.required, ...targetSchema.inputs.optional }
+      let newKey: string | undefined
+      if (newConnection.targetHandle) {
+        const entry = allInputDefs[newConnection.targetHandle]
+        if (!entry || entry[0] !== sourceType) return
+        newKey = newConnection.targetHandle
+      } else {
+        const occupied = new Set(Object.keys(targetInst.inputs ?? {}))
+        if (oldEdge.target === newConnection.target) occupied.delete(oldInputKey)
+        newKey = Object.entries(allInputDefs).find(
+          ([key, [typeName]]) =>
+            CONNECTABLE_TYPES.has(typeName as string) &&
+            typeName === sourceType &&
+            !occupied.has(key),
+        )?.[0]
+      }
+      if (!newKey) return
+
+      // Clean up old target if it changed
+      if (oldEdge.target !== newConnection.target) {
+        const oldInst = gState.nodeInstances[oldEdge.target]
+        if (oldInst) {
+          const cleaned = { ...oldInst.inputs }
+          delete cleaned[oldInputKey]
+          updateNodeInputs(projectId, oldEdge.target, cleaned, activeWorkflowId ?? undefined)
+        }
+      }
+
+      const newInputs = { ...targetInst.inputs }
+      if (oldEdge.target === newConnection.target) delete newInputs[oldInputKey]
+      newInputs[newKey] = { node: newConnection.source, output: 0 }
+      updateNodeInputs(projectId, newConnection.target, newInputs, activeWorkflowId ?? undefined)
+
+      const newEdge: Edge = {
+        id: `${newConnection.source}->${newConnection.target}:${newKey}`,
+        source: newConnection.source,
+        target: newConnection.target,
+        targetHandle: newKey,
+        type: "smoothstep",
+      }
+      setEdges(edges.map((e) => e.id === oldEdge.id ? newEdge : e))
+    },
+    [projectId, activeWorkflowId, edges, setEdges, updateNodeInputs],
+  )
+
   return (
     <div className="relative h-full">
       <ReactFlow
@@ -481,11 +553,16 @@ export function GraphView() {
         edges={edges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
         onNodeDragStop={onNodeDragStop}
         onConnect={onConnect}
         onEdgesDelete={onEdgesDelete}
+        onReconnect={onReconnect}
+        edgesReconnectable
+        autoPanOnNodeDrag={false}
+        autoPanOnConnect={false}
         onInit={(instance) => {
           rfInstance.current = instance
         }}
@@ -495,7 +572,7 @@ export function GraphView() {
       >
         <Background />
         <Controls showInteractive={false} />
-        <MiniMap pannable zoomable className="bottom-10!" />
+        <MiniMap pannable zoomable className="bottom-10!" style={{ width: 120, height: 90 }} />
       </ReactFlow>
       <div className="absolute left-3 top-3 z-10">
         <AddNodeMenu />

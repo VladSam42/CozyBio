@@ -47,8 +47,8 @@ export function useBackend() {
         try {
           const data = JSON.parse(event.data)
 
-          // Route workflow-scoped execution events to the workflow store
-          if (data.workflow && data.item_id) {
+          // Route workflow-scoped events to workflow store, others to graph store
+          if (data.workflow) {
             useWorkflowStore.getState().handleWsEvent(data)
           } else if (
             ["node_executing", "node_cached", "node_executed", "node_progress", "execution_error", "execution_complete", "workflow_cancelled"].includes(data.type)

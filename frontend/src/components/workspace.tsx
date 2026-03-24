@@ -26,6 +26,7 @@ import { useConnectionStore } from "@/stores/connection"
 import { useProjectStore } from "@/stores/project"
 import { useGraphStore } from "@/stores/graph"
 import { useWorkflowStore } from "@/stores/workflow"
+import { useViewerStore } from "@/stores/viewer"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
 import { fetchProject, runWorkflow as apiRunWorkflow, cancelWorkflow } from "@/lib/api"
 import { ExplorerView } from "@/components/explorer-view"
@@ -223,7 +224,22 @@ export function Workspace() {
   }, [httpOk, id, setCurrentProject, navigate])
 
   useEffect(() => {
-    return () => setCurrentProject(null)
+    return () => {
+      setCurrentProject(null)
+      useGraphStore.setState({
+        nodes: [],
+        edges: [],
+        selectedNodeId: null,
+        nodeStatuses: {},
+        nodeInstances: {},
+        nodeProgress: {},
+        running: false,
+      })
+      useWorkflowStore.getState().deactivateWorkflow()
+      useWorkflowStore.setState({ workflowList: [] })
+      useViewerStore.getState().reset()
+      useDiagnosticsStore.getState().clear()
+    }
   }, [setCurrentProject])
 
   const toggle = useCallback(

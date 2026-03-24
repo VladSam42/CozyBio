@@ -153,6 +153,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
       error: null,
       position: {},
       playing: false,
+      selectedSegmentId: null,
     }),
 }))
 

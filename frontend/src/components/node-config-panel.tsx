@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, ChevronDown, Trash2, X } from "lucide-react"
+import { AlertTriangle, ChevronDown, Info, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import {
   AlertDialog,
@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useGraphStore, type NodeStatus } from "@/stores/graph"
 import { useProjectStore } from "@/stores/project"
 import { useWorkflowStore } from "@/stores/workflow"
@@ -41,9 +42,20 @@ function StatusLabel({ status }: { status?: NodeStatus }) {
   return <span className={`text-xs font-medium ${info.color}`}>{info.label}</span>
 }
 
-function Hint({ text }: { text?: string }) {
-  if (!text) return null
-  return <p className="text-[11px] text-muted-foreground">{text}</p>
+function FieldLabel({ label, description }: { label: string; description?: string }) {
+  return (
+    <div className="flex items-center gap-1">
+      <Label className="text-xs">{label}</Label>
+      {description && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Info className="size-3 cursor-help text-muted-foreground/60" />
+          </TooltipTrigger>
+          <TooltipContent side="right">{description}</TooltipContent>
+        </Tooltip>
+      )}
+    </div>
+  )
 }
 
 function isVisible(
@@ -90,7 +102,7 @@ function FieldRenderer({
   if (widget === "pool_sample") {
     return (
       <div className="grid gap-1.5">
-        <Label className="text-xs">{label}</Label>
+        <FieldLabel label={label} description={description} />
         <Select
           value={(value as string) ?? ""}
           onValueChange={(v) => handleChange(fieldKey, v)}
@@ -106,7 +118,6 @@ function FieldRenderer({
             ))}
           </SelectContent>
         </Select>
-        <Hint text={description} />
       </div>
     )
   }
@@ -114,10 +125,7 @@ function FieldRenderer({
   if (typeName === "BOOL") {
     return (
       <div className="flex items-center justify-between gap-3">
-        <div className="grid gap-0.5">
-          <Label className="text-xs">{label}</Label>
-          <Hint text={description} />
-        </div>
+        <FieldLabel label={label} description={description} />
         <Switch
           checked={!!value}
           onCheckedChange={(v) => handleChange(fieldKey, v)}
@@ -131,7 +139,7 @@ function FieldRenderer({
     const optionLabels = (opts?.option_labels as Record<string, string>) ?? {}
     return (
       <div className="grid gap-1.5">
-        <Label className="text-xs">{label}</Label>
+        <FieldLabel label={label} description={description} />
         <Select
           value={(value as string) ?? (opts?.default as string) ?? ""}
           onValueChange={(v) => handleChange(fieldKey, v)}
@@ -147,7 +155,6 @@ function FieldRenderer({
             ))}
           </SelectContent>
         </Select>
-        <Hint text={description} />
       </div>
     )
   }
@@ -155,7 +162,7 @@ function FieldRenderer({
   if (typeName === "INT") {
     return (
       <div className="grid gap-1.5">
-        <Label className="text-xs">{label}</Label>
+        <FieldLabel label={label} description={description} />
         <Input
           type="number"
           className="h-8 text-xs"
@@ -171,7 +178,6 @@ function FieldRenderer({
             )
           }
         />
-        <Hint text={description} />
       </div>
     )
   }
@@ -179,7 +185,7 @@ function FieldRenderer({
   if (typeName === "FLOAT") {
     return (
       <div className="grid gap-1.5">
-        <Label className="text-xs">{label}</Label>
+        <FieldLabel label={label} description={description} />
         <Input
           type="number"
           step="0.1"
@@ -196,14 +202,13 @@ function FieldRenderer({
             )
           }
         />
-        <Hint text={description} />
       </div>
     )
   }
 
   return (
     <div className="grid gap-1.5">
-      <Label className="text-xs">{label}</Label>
+      <FieldLabel label={label} description={description} />
       <Input
         className="h-8 text-xs"
         value={(value as string) ?? ""}
@@ -212,7 +217,6 @@ function FieldRenderer({
         }
         onChange={(e) => handleChange(fieldKey, e.target.value || null)}
       />
-      <Hint text={description} />
     </div>
   )
 }

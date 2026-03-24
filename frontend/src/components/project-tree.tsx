@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
 import {
   ChevronRight,
   CheckCircle2,
@@ -105,40 +105,38 @@ function FolderRow({
   )
 }
 
-function SampleRow({
-  sample,
-  depth,
-  selected,
-  onClick,
-  onDragStart,
-}: {
-  sample: PoolSample
-  depth: number
-  selected?: boolean
-  onClick: (e: React.MouseEvent) => void
-  onDragStart?: (e: React.DragEvent) => void
-}) {
-  return (
-    <button
-      onClick={onClick}
-      draggable
-      onDragStart={(e) => {
-        onDragStart?.(e)
-        if (!e.defaultPrevented) {
-          e.dataTransfer.setData("text/sample-id", sample.sample_id)
-          e.dataTransfer.effectAllowed = "copy"
-        }
-      }}
-      className={`flex w-full items-center gap-1.5 py-1 text-[11px] transition-colors ${
-        selected ? "bg-accent text-accent-foreground" : "hover:bg-muted"
-      }`}
-      style={{ paddingLeft: `${depth * 16 + 8}px` }}
-    >
-      <FileImage className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate">{sample.original_filename}</span>
-    </button>
-  )
-}
+const SampleRow = React.forwardRef<
+  HTMLButtonElement,
+  {
+    sample: PoolSample
+    depth: number
+    selected?: boolean
+    onClick: (e: React.MouseEvent) => void
+    onDragStart?: (e: React.DragEvent) => void
+  } & React.ButtonHTMLAttributes<HTMLButtonElement>
+>(({ sample, depth, selected, onClick, onDragStart, className, style, ...rest }, ref) => (
+  <button
+    ref={ref}
+    onClick={onClick}
+    draggable
+    onDragStart={(e) => {
+      if (onDragStart) {
+        onDragStart(e)
+      } else {
+        e.dataTransfer.setData("text/sample-id", sample.sample_id)
+        e.dataTransfer.effectAllowed = "copy"
+      }
+    }}
+    className={`flex w-full items-center gap-1.5 py-1 text-[11px] transition-colors ${
+      selected ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+    } ${className ?? ""}`}
+    style={{ paddingLeft: `${depth * 16 + 8}px`, ...style }}
+    {...rest}
+  >
+    <FileImage className="size-3.5 shrink-0 text-muted-foreground" />
+    <span className="truncate">{sample.original_filename}</span>
+  </button>
+))
 
 // ---------------------------------------------------------------------------
 // Main component
@@ -652,11 +650,34 @@ export function MasterTree() {
         )}
 
         {/* Workflows section */}
-        <SectionHeader
-          label="Workflows"
-          expanded={wfExpanded}
-          onToggle={() => setWfExpanded(!wfExpanded)}
-        />
+        <ContextMenu>
+          <ContextMenuTrigger asChild>
+            <div>
+              <SectionHeader
+                label="Workflows"
+                expanded={wfExpanded}
+                onToggle={() => setWfExpanded(!wfExpanded)}
+              >
+                <Plus
+                  className="ml-auto size-3 cursor-pointer opacity-60 hover:opacity-100"
+                  onClick={(e) => { e.stopPropagation(); handleNewWorkflow(selectedPoolSamples.size > 0 ? [...selectedPoolSamples] : undefined) }}
+                />
+              </SectionHeader>
+            </div>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            {selectedPoolSamples.size > 0 && (
+              <ContextMenuItem onClick={() => handleNewWorkflow([...selectedPoolSamples])}>
+                <Workflow className="size-3.5" />
+                New Workflow from Selection ({selectedPoolSamples.size})
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem onClick={() => handleNewWorkflow()}>
+              <Workflow className="size-3.5" />
+              New Workflow from All Samples
+            </ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
         {wfExpanded && (
           <>
             {workflowList.length === 0 && (
