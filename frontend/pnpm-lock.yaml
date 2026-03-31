@@ -29,9 +29,6 @@ importers:
       neuroglancer:
         specifier: ^2.41.2
         version: 2.41.2(typescript@5.9.3)
-      next-themes:
-        specifier: ^0.4.6
-        version: 0.4.6(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       radix-ui:
         specifier: ^1.4.3
         version: 1.4.3(@types/react-dom@19.2.3(@types/react@19.2.14))(@types/react@19.2.14)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
@@ -2854,12 +2851,6 @@ packages:
   neuroglancer@2.41.2:
     resolution: {integrity: sha512-9qzZw9IIbfyzAYP6pOwRZS7tYu6WZ9FlXGurmeDlgDShnIQ4wxyr4pRAcOo1mn1AJKHBRzXo7kNkQqs75DDF8Q==}
     engines: {node: '>=22'}
-
-  next-themes@0.4.6:
-    resolution: {integrity: sha512-pZvgD5L0IEvX5/9GWyHMf3m8BKiVQwsCMHfoFosXtXBMnaS0ZnIJ9ST4b4NqLVKDEm8QBxoNNGNaBv2JNF6XNA==}
-    peerDependencies:
-      react: ^16.8 || ^17 || ^18 || ^19 || ^19.0.0-rc
-      react-dom: ^16.8 || ^17 || ^18 || ^19 || ^19.0.0-rc
 
   nifti-reader-js@0.6.9:
     resolution: {integrity: sha512-oEC35cuYFR0i+KeXhaK0hJz4oSj511Vo7LmO/6iqbxzwek6XWnBi77VURlk4jsnJ86tlJNpYv6ujmSDpPP46Tw==}
@@ -6514,11 +6505,6 @@ snapshots:
       - bufferutil
       - typescript
       - utf-8-validate
-
-  next-themes@0.4.6(react-dom@19.2.4(react@19.2.4))(react@19.2.4):
-    dependencies:
-      react: 19.2.4
-      react-dom: 19.2.4(react@19.2.4)
 
   nifti-reader-js@0.6.9:
     dependencies:
