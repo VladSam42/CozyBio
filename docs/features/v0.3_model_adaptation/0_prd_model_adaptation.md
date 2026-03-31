@@ -1,13 +1,5 @@
 # CozyBio — Model Adaptation PRD
 
-## "Fix and Learn": Inline Segmentation Refinement
-
-**Version:** 1.3  
-**Date:** March 2026  
-**Author:** Product  
-**Status:** Draft for development review
-
----
 
 ## 1. Why We're Building This
 
