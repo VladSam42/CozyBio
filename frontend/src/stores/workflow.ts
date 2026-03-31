@@ -57,7 +57,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
           if (stored && list.some((w) => w.id === stored)) {
             get().setActiveWorkflow(projectId, stored)
           }
-        } catch {}
+        } catch { /* localStorage unavailable */ }
       }
     } catch { /* ignore */ }
   },
@@ -71,7 +71,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
         state: wfState,
         selectedCell: null,
       }))
-      try { localStorage.setItem(_storageKey(projectId), wfState.id) } catch {}
+      try { localStorage.setItem(_storageKey(projectId), wfState.id) } catch { /* ignore */ }
       useGraphStore.getState().fetchNodes(projectId, wfState.id)
       return wfState.id
     } catch {
@@ -81,7 +81,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
 
   async setActiveWorkflow(projectId, workflowId) {
     set({ activeWorkflowId: workflowId, loading: true, selectedCell: null })
-    try { localStorage.setItem(_storageKey(projectId), workflowId) } catch {}
+    try { localStorage.setItem(_storageKey(projectId), workflowId) } catch { /* ignore */ }
     try {
       const wfState = await fetchWorkflowState(projectId, workflowId)
       set({ state: wfState, loading: false })

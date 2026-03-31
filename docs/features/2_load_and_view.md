@@ -98,7 +98,7 @@ Post-implementation review identified and fixed several issues:
 - **Registry cache** — `storage.py` caches `projects.json` in memory (`_registry_cache`), invalidated on write. Avoids repeated disk reads on every API call.
 - **Platform robustness** — `open_project_folder` supports Windows (`os.startfile`). `_inspect_directory` wrapped in `asyncio.to_thread`. Browse script has `try/except` with stderr reporting.
 - **Slug sanitization** — `_slugify()` in `main.py` strips non-alphanumeric characters, collapses hyphens. Frontend preview matches backend logic.
-- **Architecture docs synced** — `_docs/architecture/nodes.md` updated with current `DataLoader` INPUT_TYPES and `load()` signature.
+- **Architecture docs synced** — `docs/architecture/nodes.md` updated with current `DataLoader` INPUT_TYPES and `load()` signature.
 
 ### UI design overhaul
 

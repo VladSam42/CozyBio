@@ -42,42 +42,52 @@ Based on direct researcher conversations (an unnamed biologist, Dr. Davide Mazza
 
 ### Core Interaction Model
 
-Under the hood, the system uses a node-based processing graph — the most customizable and extensible representation. But the default user experience hides this complexity entirely. Users interact with their data visually through an explorer, converse with an AI agent via chat, and see their workflow as a linear step list. The node graph is always available as an advanced view for power users or debugging, but never required.
+Under the hood, the system uses a node-based processing graph. But the default experience hides this — users interact through a sample pool, workflow table, 3D viewer, and (future) AI chat. The node graph is available for power users, not required.
 
-Configuration happens through conversation, not parameter panels. The user says "segment the nuclei." The agent creates the appropriate processing steps, sets parameters based on image metadata, and runs the pipeline. The user says "it's merging the touching ones" and the agent adjusts parameters and reruns. The user never sees a 15-parameter form.
+Users import microscopy files into a **sample pool** (auto-converted to OME-Zarr at import). They create **workflows** that bind a node graph (recipe) to selected samples, then run and inspect results per-sample in a table. Parameter overrides per sample allow targeted adjustments without duplicating the pipeline.
 
-The project is a folder of human-readable files — pipeline definition, input data, and outputs all live together. Copy the folder, share it with a collaborator, or re-run it on new data.
+Future: configuration via conversation. The user says "segment the nuclei," the agent creates processing steps. "It's merging the touching ones" — the agent adjusts and reruns.
+
+The project is a folder of human-readable files — pool, pipeline definitions, and outputs live together. Copy the folder, share it, or re-run on new data.
 
 ### Result Review & Correction
 
-Automated results are a starting point, not a final answer. After each processing step, users can visually inspect results in the Explorer: rotate the 3D volume, toggle segmentation overlays, click individual objects to check measurements. If the automated result is wrong — a merged nucleus, a missed cell, a misclassified object — users can manually correct it directly in the viewer.
+Automated results are a starting point. After each step, users inspect results in the Viewer: rotate the 3D volume, toggle segmentation overlays, click objects to check measurements in the Info tab. If wrong — merged nuclei, missed cells — users correct directly in the viewer.
 
-The model is similar to CVAT: the system pre-labels, the user reviews and finalizes. This is critical because:
-- Researchers need to trust results before publishing. Visual verification at every step builds that trust.
-- No segmentation model is perfect. The ability to catch and fix errors is what makes the tool usable for real science.
-- We are not a model training or fine-tuning app. We apply existing models and give users the tools to verify and correct their output.
+CVAT-style model: pre-label → review → finalize. This is critical because:
+- Researchers need to trust results before publishing.
+- No segmentation model is perfect. Catching and fixing errors makes the tool usable for real science.
+- We are not a model training app. We apply existing models and give users tools to verify and correct.
+
+**Model adaptation (v0.3):** Corrections double as training data. Users fix errors in "Refine mode," then click "Improve" — the model learns from corrections and re-segments uncorrected images. 2-3 rounds typically suffice. Spec: `docs/features/v0.3_model_adaptation/0_prd.md`.
 
 ### Batch Processing
 
 The system supports both single-image interactive exploration and batch processing of multiple images through the same pipeline. Real labs process 10–100+ images per experiment. "Segment the nuclei in all the images in this folder" is a day-one request. Once a user builds and validates a pipeline on a single image, they can run it across an entire dataset. Batch runs execute with parallelization where the hardware allows.
 
-### Four Main Views
+### Five Workspace Panels
 
-1. **Explorer View** — The primary view. The user's data is always front and center. After each step, the user can inspect results: rotate the 3D volume, toggle segmentation overlays, click individual cells to see measurements. Supports manual correction of automated results. Adapts to the stage of analysis (volume viewer, table viewer, chart viewer).
+DaVinci Resolve-inspired layout — all panels collapsible via header toggle icons:
 
-2. **Node Graph View** — The full directed acyclic graph of processing nodes. By default, users don't need this — the agent builds and manages the graph. Advanced users can open it to inspect, manually edit, or extend the pipeline.
+1. **Project Tree** — VS Code-style file explorer. Pool samples in virtual folders, workflows list. Drag-and-drop import and sample-to-workflow assignment.
 
-3. **Chat Interface** — The agentic interface. The user describes what they want in natural language, the agent builds or modifies the pipeline, runs it, and presents results. Also used for iterative refinement ("the segmentation is too aggressive," "measure a different channel").
+2. **Samples Panel** — Workflow table. Sample rows × node columns with thumbnails, status icons, override indicators. Context menus for scoped re-runs. Per-item and workflow-level CSV export.
 
-4. **Project Explorer** — A file browser / project management panel. Shows the project folder structure, lists available projects, and allows importing new data files. Also provides access to the app-level custom node library and model files.
+3. **Viewer** — The primary view. Neuroglancer 3D viewer with custom overlay controls: panel toggles (XY/XZ/YZ/3D), contrast, Z/T dimension sliders, volume rendering toggle. Clicking a workflow cell loads that item's output.
+
+4. **Graph** — React Flow canvas showing the node DAG. Schema-driven handles, diagnostic borders, position persistence. Available for inspection and manual editing, not required for normal use.
+
+5. **Config Panel** — Three tabs: Config (node parameters, per-item overrides), Info (cell metadata, measurement table with segment highlighting), Chat (future AI agent).
 
 ---
 
 ## User Stories
 
-### V1 (MVP)
+### V1 (MVP) — Shipped
 
-**User Story 1 — 3D Nuclear Segmentation & Counting**
+End-to-end pipeline: DataLoader → Segment3D → MeasureObjects3D. Workflow system with per-item execution, caching, overrides, and export.
+
+**User Story 1 — 3D Nuclear Segmentation & Counting** (shipped)
 
 *As a* wet-lab biologist working with 3D tumor organoids,
 *I want to* load a confocal z-stack and automatically segment and count individual nuclei in the full 3D volume,
@@ -87,7 +97,7 @@ The system supports both single-image interactive exploration and batch processi
 
 **Acceptance criteria:** User loads a .tif/.czi z-stack → tells the agent to segment nuclei → sees per-object labels overlaid in the 3D explorer → gets a total count → can visually review and correct individual labels → can export count and label mask.
 
-**User Story 2 — Per-Object Fluorescence Intensity Measurement**
+**User Story 2 — Per-Object Fluorescence Intensity Measurement** (shipped)
 
 *As a* researcher who has segmented cells or nuclei from a confocal z-stack,
 *I want to* measure the mean fluorescence intensity of a second channel within each segmented object,
@@ -97,7 +107,11 @@ The system supports both single-image interactive exploration and batch processi
 
 **Acceptance criteria:** User tells the agent to measure intensity in a selected channel → gets a table of per-object mean/median/max/integrated intensity → can inspect per-cell values by clicking objects in the explorer → can export as .csv.
 
-Together these two stories create the smallest pipeline that replaces the most common manual ImageJ workflow: **load z-stack → segment nuclei in 3D → measure marker intensity per nucleus → export results.**
+Together these two stories create the smallest pipeline replacing the most common manual ImageJ workflow: **load z-stack → segment nuclei in 3D → measure marker intensity per nucleus → export results.**
+
+### V0.3 — Model Adaptation (Next)
+
+Inline segmentation refinement: users correct model errors in the viewer, then improve the model from those corrections. The model learns from fixes and re-segments uncorrected images. Spec: `docs/features/v0.3_model_adaptation/0_prd.md`.
 
 ### Future Core Stories
 

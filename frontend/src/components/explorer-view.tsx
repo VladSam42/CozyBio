@@ -1,30 +1,13 @@
-import { useEffect, useRef, useCallback } from "react"
-import {
-  Box,
-  Camera,
-  Layers,
-  Loader2,
-  Microscope,
-  Pause,
-  Play,
-  SunMedium,
-} from "lucide-react"
-import { useViewerStore, type ViewSpec } from "@/stores/viewer"
-import { createViewer, type ViewerHandle, type PanelId, type LayerSpec } from "@/lib/viewer"
-import { canSwapSpec } from "@/lib/view-spec"
-import { dtypeRange } from "@/lib/dtype"
-import { Button } from "@/components/ui/button"
-import { Slider } from "@/components/ui/slider"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
+import { useEffect, useRef, useCallback } from "react";
+import { Box, Camera, Layers, Loader2, Microscope, Pause, Play, SunMedium } from "lucide-react";
+import { useViewerStore, type ViewSpec } from "@/stores/viewer";
+import { createViewer, type ViewerHandle, type PanelId, type LayerSpec } from "@/lib/viewer";
+import { canSwapSpec } from "@/lib/view-spec";
+import { dtypeRange } from "@/lib/dtype";
+import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 // ---------------------------------------------------------------------------
 // Panel toggle bar
@@ -35,16 +18,16 @@ const ALL_PANELS: { id: PanelId; label: string; needsZ: boolean }[] = [
   { id: "xz", label: "XZ", needsZ: true },
   { id: "yz", label: "YZ", needsZ: true },
   { id: "3d", label: "3D", needsZ: true },
-]
+];
 
 function PanelToggleBar({
   activePanels,
   hasZ,
   onToggle,
 }: {
-  activePanels: Set<PanelId>
-  hasZ: boolean
-  onToggle: (id: PanelId) => void
+  activePanels: Set<PanelId>;
+  hasZ: boolean;
+  onToggle: (id: PanelId) => void;
 }) {
   return (
     <div className="flex gap-0.5">
@@ -54,21 +37,17 @@ function PanelToggleBar({
             <button
               onClick={() => onToggle(p.id)}
               className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                activePanels.has(p.id)
-                  ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:text-foreground"
+                activePanels.has(p.id) ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
               }`}
             >
               {p.label}
             </button>
           </TooltipTrigger>
-          <TooltipContent>
-            {activePanels.has(p.id) ? `Hide ${p.label} panel` : `Show ${p.label} panel`}
-          </TooltipContent>
+          <TooltipContent>{activePanels.has(p.id) ? `Hide ${p.label} panel` : `Show ${p.label} panel`}</TooltipContent>
         </Tooltip>
       ))}
     </div>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -81,12 +60,12 @@ function ContrastPopover({
   dtype,
   onChange,
 }: {
-  contrastMin: number
-  contrastMax: number
-  dtype: string
-  onChange: (min: number, max: number) => void
+  contrastMin: number;
+  contrastMax: number;
+  dtype: string;
+  onChange: (min: number, max: number) => void;
 }) {
-  const [rangeMin, rangeMax] = dtypeRange(dtype)
+  const [rangeMin, rangeMax] = dtypeRange(dtype);
 
   return (
     <Popover>
@@ -117,7 +96,7 @@ function ContrastPopover({
         </div>
       </PopoverContent>
     </Popover>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -131,31 +110,22 @@ function DimensionSlider({
   onChange,
   playButton,
 }: {
-  label: string
-  value: number
-  max: number
-  onChange: (v: number) => void
-  playButton?: React.ReactNode
+  label: string;
+  value: number;
+  max: number;
+  onChange: (v: number) => void;
+  playButton?: React.ReactNode;
 }) {
   return (
     <div className="flex items-center gap-2 px-3 py-1">
-      <span className="w-4 shrink-0 text-[11px] font-medium text-muted-foreground">
-        {label}
-      </span>
+      <span className="w-4 shrink-0 text-[11px] font-medium text-muted-foreground">{label}</span>
       {playButton}
-      <Slider
-        className="flex-1"
-        min={0}
-        max={max}
-        step={1}
-        value={[value]}
-        onValueChange={([v]) => onChange(v)}
-      />
+      <Slider className="flex-1" min={0} max={max} step={1} value={[value]} onValueChange={([v]) => onChange(v)} />
       <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">
         {value} / {max}
       </span>
     </div>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -163,15 +133,13 @@ function DimensionSlider({
 // ---------------------------------------------------------------------------
 
 function InfoBar({ meta }: { meta: NonNullable<ViewSpec["meta"]> }) {
-  const dims = meta.axes
-    .map((a, i) => `${a}: ${meta.shape[i]}`)
-    .join(" \u00d7 ")
+  const dims = meta.axes.map((a, i) => `${a}: ${meta.shape[i]}`).join(" \u00d7 ");
 
   const voxel = meta.axes
     .map((a, i) => ({ a, s: meta.pixel_sizes[i] }))
     .filter(({ a }) => a !== "t" && a !== "c")
     .map(({ a, s }) => `${a}=${s?.toFixed(2)}\u00b5m`)
-    .join(" ")
+    .join(" ");
 
   return (
     <div className="flex items-center gap-3 border-t bg-background/80 px-3 py-1.5 text-[11px] text-muted-foreground backdrop-blur">
@@ -185,7 +153,7 @@ function InfoBar({ meta }: { meta: NonNullable<ViewSpec["meta"]> }) {
         </>
       )}
     </div>
-  )
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -193,171 +161,159 @@ function InfoBar({ meta }: { meta: NonNullable<ViewSpec["meta"]> }) {
 // ---------------------------------------------------------------------------
 
 export function ExplorerView() {
-  const viewSpec = useViewerStore((s) => s.viewSpec)
-  const loading = useViewerStore((s) => s.loading)
-  const error = useViewerStore((s) => s.error)
-  const activePanels = useViewerStore((s) => s.activePanels)
-  const contrastMin = useViewerStore((s) => s.contrastMin)
-  const contrastMax = useViewerStore((s) => s.contrastMax)
-  const position = useViewerStore((s) => s.position)
-  const playing = useViewerStore((s) => s.playing)
-  const volumeMode = useViewerStore((s) => s.volumeMode)
-  const labelsVolumeVisible = useViewerStore((s) => s.labelsVolumeVisible)
-  const togglePanel = useViewerStore((s) => s.togglePanel)
-  const setContrast = useViewerStore((s) => s.setContrast)
-  const setVolumeMode = useViewerStore((s) => s.setVolumeMode)
-  const setLabelsVolumeVisible = useViewerStore((s) => s.setLabelsVolumeVisible)
+  const viewSpec = useViewerStore((s) => s.viewSpec);
+  const loading = useViewerStore((s) => s.loading);
+  const error = useViewerStore((s) => s.error);
+  const activePanels = useViewerStore((s) => s.activePanels);
+  const contrastMin = useViewerStore((s) => s.contrastMin);
+  const contrastMax = useViewerStore((s) => s.contrastMax);
+  const position = useViewerStore((s) => s.position);
+  const playing = useViewerStore((s) => s.playing);
+  const volumeMode = useViewerStore((s) => s.volumeMode);
+  const labelsVolumeVisible = useViewerStore((s) => s.labelsVolumeVisible);
+  const togglePanel = useViewerStore((s) => s.togglePanel);
+  const setContrast = useViewerStore((s) => s.setContrast);
+  const setVolumeMode = useViewerStore((s) => s.setVolumeMode);
+  const setLabelsVolumeVisible = useViewerStore((s) => s.setLabelsVolumeVisible);
 
-  const outerRef = useRef<HTMLDivElement>(null)
-  const handleRef = useRef<ViewerHandle | null>(null)
-  const viewerCreatedRef = useRef(false)
-  const prevSpecRef = useRef<ViewSpec | null>(null)
+  const outerRef = useRef<HTMLDivElement>(null);
+  const handleRef = useRef<ViewerHandle | null>(null);
+  const viewerCreatedRef = useRef(false);
+  const prevSpecRef = useRef<ViewSpec | null>(null);
 
-  const meta = viewSpec?.meta
-  const isActive = !!(viewSpec && viewSpec.layers.length > 0)
+  const meta = viewSpec?.meta;
+  const isActive = !!(viewSpec && viewSpec.layers.length > 0);
 
   // Effect 1: mount-only — create the persistent neuroglancer viewer
   useEffect(() => {
-    const container = outerRef.current
-    if (!container || viewerCreatedRef.current) return
+    const container = outerRef.current;
+    if (!container || viewerCreatedRef.current) return;
 
-    const ngContainer = document.createElement("div")
-    ngContainer.style.width = "100%"
-    ngContainer.style.height = "100%"
-    container.appendChild(ngContainer)
+    const ngContainer = document.createElement("div");
+    ngContainer.style.width = "100%";
+    ngContainer.style.height = "100%";
+    container.appendChild(ngContainer);
 
-    const handle = createViewer(ngContainer)
-    handleRef.current = handle
-    viewerCreatedRef.current = true
+    const handle = createViewer(ngContainer);
+    handleRef.current = handle;
+    viewerCreatedRef.current = true;
 
     handle.onPositionChange((pos) => {
-      useViewerStore.getState().setPosition(pos)
-    })
+      useViewerStore.getState().setPosition(pos);
+    });
 
-    const st = useViewerStore.getState()
-    handle.setPanels(st.activePanels)
+    const st = useViewerStore.getState();
+    handle.setPanels(st.activePanels);
 
-    const spec = st.viewSpec
+    const spec = st.viewSpec;
     if (spec && spec.layers.length > 0) {
-      const origin = window.location.origin
+      const origin = window.location.origin;
       const absLayers: LayerSpec[] = spec.layers.map((l) => ({
-        name: l.name, url: `${origin}${l.url}`, type: l.type,
-      }))
-      const spatialAxes = spec.meta?.axes.filter(
-        (a) => a === "x" || a === "y" || a === "z",
-      ) ?? ["x", "y"]
-      handle.setLayers(absLayers, spatialAxes)
-      prevSpecRef.current = spec
+        name: l.name,
+        url: `${origin}${l.url}`,
+        type: l.type,
+      }));
+      const spatialAxes = spec.meta?.axes.filter((a) => a === "x" || a === "y" || a === "z") ?? ["x", "y"];
+      handle.setLayers(absLayers, spatialAxes);
+      prevSpecRef.current = spec;
     }
 
     return () => {
-      clearTimeout(dimDebounceRef.current)
-      handleRef.current = null
-      viewerCreatedRef.current = false
-      handle.dispose()
-      while (container.firstChild) container.removeChild(container.firstChild)
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+      handleRef.current = null;
+      viewerCreatedRef.current = false;
+      handle.dispose();
+      while (container.firstChild) container.removeChild(container.firstChild);
+    };
+  }, []);
 
   // Effect 2: sync viewSpec changes — swap sources or full rebuild
   useEffect(() => {
-    const handle = handleRef.current
-    if (!handle) return
+    const handle = handleRef.current;
+    if (!handle) return;
 
-    const prev = prevSpecRef.current
-    prevSpecRef.current = viewSpec
+    const prev = prevSpecRef.current;
+    prevSpecRef.current = viewSpec;
 
-    if (!viewSpec || viewSpec.layers.length === 0) return
+    if (!viewSpec || viewSpec.layers.length === 0) return;
 
-    const origin = window.location.origin
+    const origin = window.location.origin;
     const absLayers: LayerSpec[] = viewSpec.layers.map((l) => ({
       name: l.name,
       url: `${origin}${l.url}`,
       type: l.type,
-    }))
-    const spatialAxes = viewSpec.meta?.axes.filter(
-      (a) => a === "x" || a === "y" || a === "z",
-    ) ?? ["x", "y"]
+    }));
+    const spatialAxes = viewSpec.meta?.axes.filter((a) => a === "x" || a === "y" || a === "z") ?? ["x", "y"];
 
-    const isSwap = prev && canSwapSpec(prev, viewSpec)
+    const isSwap = prev && canSwapSpec(prev, viewSpec);
     if (isSwap) {
-      const ok = handle.swapLayerSources(absLayers)
-      if (!ok) handle.setLayers(absLayers, spatialAxes)
+      const ok = handle.swapLayerSources(absLayers);
+      if (!ok) handle.setLayers(absLayers, spatialAxes);
     } else {
-      handle.setLayers(absLayers, spatialAxes)
+      handle.setLayers(absLayers, spatialAxes);
     }
-  }, [viewSpec])
+  }, [viewSpec]);
 
   // Sync panel changes → viewer
   useEffect(() => {
-    handleRef.current?.setPanels(activePanels)
-  }, [activePanels])
+    handleRef.current?.setPanels(activePanels);
+  }, [activePanels]);
 
   // Sync contrast → viewer
   useEffect(() => {
-    handleRef.current?.setContrast(contrastMin, contrastMax)
-  }, [contrastMin, contrastMax])
+    handleRef.current?.setContrast(contrastMin, contrastMax);
+  }, [contrastMin, contrastMax]);
 
   // Sync playback → viewer
   useEffect(() => {
-    handleRef.current?.setPlayback(playing)
-  }, [playing])
+    handleRef.current?.setPlayback(playing);
+  }, [playing]);
 
   // Sync volume mode → viewer
   useEffect(() => {
-    handleRef.current?.setVolumeMode(volumeMode)
-  }, [volumeMode])
+    handleRef.current?.setVolumeMode(volumeMode);
+  }, [volumeMode]);
 
   // Sync labels volume visibility → viewer (re-apply after layer rebuilds via viewSpec dep)
   useEffect(() => {
-    handleRef.current?.setLabelsVolumeVisible(labelsVolumeVisible)
-  }, [labelsVolumeVisible, viewSpec])
+    handleRef.current?.setLabelsVolumeVisible(labelsVolumeVisible);
+  }, [labelsVolumeVisible, viewSpec]);
 
   // Sync segment selection → viewer
-  const selectedSegmentId = useViewerStore((s) => s.selectedSegmentId)
+  const selectedSegmentId = useViewerStore((s) => s.selectedSegmentId);
   useEffect(() => {
-    handleRef.current?.selectSegment(selectedSegmentId)
-  }, [selectedSegmentId])
+    handleRef.current?.selectSegment(selectedSegmentId);
+  }, [selectedSegmentId]);
 
-  const dimDebounceRef = useRef<ReturnType<typeof setTimeout>>()
-  const handleDimChange = useCallback(
-    (dim: string, value: number) => {
-      useViewerStore.getState().setDimensionPosition(dim, value)
-      clearTimeout(dimDebounceRef.current)
-      dimDebounceRef.current = setTimeout(() => {
-        handleRef.current?.setDimensionPosition(dim, value)
-      }, 120)
-    },
-    [],
-  )
+  const dimDebounceRef = useRef<ReturnType<typeof setTimeout>>();
+  const handleDimChange = useCallback((dim: string, value: number) => {
+    useViewerStore.getState().setDimensionPosition(dim, value);
+    clearTimeout(dimDebounceRef.current);
+    dimDebounceRef.current = setTimeout(() => {
+      handleRef.current?.setDimensionPosition(dim, value);
+    }, 120);
+  }, []);
 
   const handleScreenshot = useCallback(() => {
-    handleRef.current?.showScreenshotDialog()
-  }, [])
+    handleRef.current?.showScreenshotDialog();
+  }, []);
 
   const handleTogglePlayback = useCallback(() => {
-    useViewerStore.getState().togglePlayback()
-  }, [])
+    useViewerStore.getState().togglePlayback();
+  }, []);
 
   // Derived
-  const hasZ = meta?.axes.includes("z") ?? false
-  const hasT = meta?.axes.includes("t") ?? false
-  const hasLabels = viewSpec?.layers.some((l) => l.type === "labels") ?? false
-  const zIdx = meta?.axes.indexOf("z") ?? -1
-  const tIdx = meta?.axes.indexOf("t") ?? -1
-  const zMax = zIdx >= 0 ? (meta!.shape[zIdx] - 1) : 0
-  const tMax = tIdx >= 0 ? (meta!.shape[tIdx] - 1) : 0
+  const hasZ = meta?.axes.includes("z") ?? false;
+  const hasT = meta?.axes.includes("t") ?? false;
+  const hasLabels = viewSpec?.layers.some((l) => l.type === "labels") ?? false;
+  const tIdx = meta?.axes.indexOf("t") ?? -1;
+  const tMax = tIdx >= 0 ? meta!.shape[tIdx] - 1 : 0;
 
   return (
     <div className="relative flex h-full flex-col">
       {/* Toolbar */}
       {isActive && meta && (
         <div className="flex shrink-0 items-center justify-between border-b px-2 py-1">
-          <PanelToggleBar
-            activePanels={activePanels}
-            hasZ={hasZ}
-            onToggle={togglePanel}
-          />
+          <PanelToggleBar activePanels={activePanels} hasZ={hasZ} onToggle={togglePanel} />
           <div className="flex items-center gap-0.5">
             {hasZ && (
               <Tooltip>
@@ -388,25 +344,13 @@ export function ExplorerView() {
                     <Layers className="size-3.5" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>
-                  {labelsVolumeVisible ? "Hide 3D labels" : "Show 3D labels"}
-                </TooltipContent>
+                <TooltipContent>{labelsVolumeVisible ? "Hide 3D labels" : "Show 3D labels"}</TooltipContent>
               </Tooltip>
             )}
-            <ContrastPopover
-              contrastMin={contrastMin}
-              contrastMax={contrastMax}
-              dtype={meta.dtype}
-              onChange={setContrast}
-            />
+            <ContrastPopover contrastMin={contrastMin} contrastMax={contrastMax} dtype={meta.dtype} onChange={setContrast} />
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  onClick={handleScreenshot}
-                >
+                <Button variant="ghost" size="icon" className="size-7" onClick={handleScreenshot}>
                   <Camera className="size-3.5" />
                 </Button>
               </TooltipTrigger>
@@ -418,10 +362,7 @@ export function ExplorerView() {
 
       {/* Neuroglancer canvas */}
       <div className="relative min-h-0 flex-1">
-        <div
-          ref={outerRef}
-          className={isActive ? "absolute inset-0 overflow-hidden" : "hidden"}
-        />
+        <div ref={outerRef} className={isActive ? "absolute inset-0 overflow-hidden" : "hidden"} />
         {loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Loader2 className="size-8 animate-spin opacity-40" />
@@ -431,9 +372,7 @@ export function ExplorerView() {
         {!isActive && !loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Microscope className="size-10 opacity-40" />
-            <p className="max-w-xs text-center text-sm">
-              {error || "Click a sample or view a node output to preview here."}
-            </p>
+            <p className="max-w-xs text-center text-sm">{error || "Click a sample or view a node output to preview here."}</p>
           </div>
         )}
       </div>
@@ -448,17 +387,8 @@ export function ExplorerView() {
               max={tMax}
               onChange={(v) => handleDimChange("t", v)}
               playButton={
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-5"
-                  onClick={handleTogglePlayback}
-                >
-                  {playing ? (
-                    <Pause className="size-3" />
-                  ) : (
-                    <Play className="size-3" />
-                  )}
+                <Button variant="ghost" size="icon" className="size-5" onClick={handleTogglePlayback}>
+                  {playing ? <Pause className="size-3" /> : <Play className="size-3" />}
                 </Button>
               }
             />
@@ -469,5 +399,5 @@ export function ExplorerView() {
       {/* Info bar */}
       {isActive && meta && <InfoBar meta={meta} />}
     </div>
-  )
+  );
 }

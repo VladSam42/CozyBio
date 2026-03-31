@@ -3,21 +3,19 @@ Feedback:
 - I'm currently thinking about an open source I can build for the biologica community to also help me learn more about the problems in the space. Have you ever needed to do some image segmentation or quantification in your research (e.g., fluorescent dye microscopy, cell count, etc.)? If yes, have you ever used tools like BioImageIT or KNIME for that or did you have to code your own pipelines in python?
     - ⇒ Well, yes, I had to do stuff like that, but I used **ImageJ**. Cell count is usually done by a machine, or you can **count by hand (hate it). What is image segmentation?** I would say there are biologists like me who don't have much knowledge of coding. The closest I've used is R, but **I have friends who do it all in Python, especially for omics.**
 
-[[**Davide Mazza**](https://www.linkedin.com/in/davide-mazza-468b3613/)](https://www.notion.so/Davide-Mazza-3239b2d89e0080b68103deea88bbd2f5?pvs=21)
-
 “””
 
-Hi Dr. Mazza,
+Hi Dr. [REDACTED_RESEARCHER_1],
 
 In your recent MPO preprint (amazing project, btw!), you acquired full confocal z-stacks for the organoid Cell Painting but ran CellProfiler on just the max cross-section plane. Was that mainly a tool limitation (volumetric segmentation not working well enough in Matrigel), or did you find the single plane captured enough morphological variation for the drug phenotype separation?
 
 I'm asking because I'm planning to build a modern, free, open-source tool for bio image analysis, and the pattern of acquiring in 3D but analyzing in 2D keeps coming up in organoid imaging papers. Trying to determine whether it's a tooling gap or a non-issue.
 
 Best,
-Vlad.
+[REDACTED_SENDER]
 —-
 
-Dear Vlad,
+Dear [REDACTED_SENDER],
 Thank you very much for the interest in the project.
 I would say that the reasons for dealing with 2D only were mostly practical:
 
@@ -27,30 +25,30 @@ Segmentation in 3D is surely more challenging (especially for cytoplasm), and it
 
 Not sure that this answer your questions,
 Best,
-Davide
+[REDACTED_RESEARCHER_1]
 —-
 
-Hi Davide,
+Hi [REDACTED_RESEARCHER_1],
 
 Thanks for your reply 🙏. I actually didn't think that 3d acquisition time would be a bottleneck. But makes total sense since you are building a high-throughput platform.
 
 I also noticed from the paper that, for γH2AX quantification, you manually segmented nuclei in ImageJ, but for cell painting, you ran CellProfiler's automated pipeline. Why manual for one and automated for the other?
 
 Best,
-Vlad
+[REDACTED_SENDER]
 —-
 
-Dear Vlad,
-No real reason: the data on gH2AX was collected and analyzed at the beginning of our collaboration with prof Tonon, and at that time we had not setup the cellprofiler pipeline yet. I'm pretty sure that cell profiler would segment the nuclei ok also in the gH2AX samples (and maybe we should try it).
+Dear [REDACTED_SENDER],
+No real reason: the data on gH2AX was collected and analyzed at the beginning of our collaboration with another lab, and at that time we had not setup the cellprofiler pipeline yet. I'm pretty sure that cell profiler would segment the nuclei ok also in the gH2AX samples (and maybe we should try it).
 Best,
-Davide
+[REDACTED_RESEARCHER_1]
 
 “””
 
-Dr. Ji:
+Dr. [REDACTED_RESEARCHER_2]:
 ”””
 
-Hi Dr. Ji,
+Hi Dr. [REDACTED_RESEARCHER_2],
 
 I just read your paper on ECM stiffness driving pNF1 progression and drug resistance (cool project, btw!) and have a short question about your image analysis flow.
 
@@ -61,7 +59,7 @@ In your paper, you went from confocal z-stacks to 3D reconstruction in Volocity,
 I'm asking to make sure I'm not solving problems that don't exist 😅.
 
 Thanks,
-Vlad.
+[REDACTED_SENDER]
 
 ---
 
@@ -73,21 +71,21 @@ Volocity enables automated 3D rendering and quantitative analysis using customiz
 
 I have not yet used Cellpose or StarDist, but I would be interested in exploring whether these tools could be useful for 3D image analysis in the future.
 
-Kyungmin
+[REDACTED_RESEARCHER_2]
 
 ”””
 
-Dr. Adriani
+Dr. [REDACTED_RESEARCHER_3]
 
 “””
 
-Hi Dr. Adriani,
+Hi Dr. [REDACTED_RESEARCHER_3],
 
-I'm a software and AI person (not a biologist) planning to build a free, open-source 3D bio image analysis tool. Still learning to navigate this space, so apologies if this is a naive question.In your recent vascularized PDAC preprint (very cool project, btw.!), you quantified EC infiltration and cancer invasion volumetrically with IMARIS, but the neutrophil-cancer cell dynamics were described with arrows and timepoint snapshots rather than tracked quantitatively. Was that because the live imaging data was too noisy to segment reliably, or more of a deliberate call to keep the paper focused?Best,Vlad
+I'm a software and AI person (not a biologist) planning to build a free, open-source 3D bio image analysis tool. Still learning to navigate this space, so apologies if this is a naive question.In your recent vascularized PDAC preprint (very cool project, btw.!), you quantified EC infiltration and cancer invasion volumetrically with IMARIS, but the neutrophil-cancer cell dynamics were described with arrows and timepoint snapshots rather than tracked quantitatively. Was that because the live imaging data was too noisy to segment reliably, or more of a deliberate call to keep the paper focused?Best,[REDACTED_SENDER]
 
 ---
 
-Dear Vlad,
+Dear [REDACTED_SENDER],
 
 Thank you very much for your thoughtful question.
 
@@ -97,14 +95,14 @@ Thank you again for your interest in the work.
 
 Best regards,
 
-Giulia
+[REDACTED_RESEARCHER_3]
 
 “””
 A high-throughput 3D culture microfluidic platform for multi-parameter phenotypic and omics profiling of patient-derived organoids
 
 “””
 
-**They're literally using ImageJ for manual nuclear segmentation in 2026.** That's the exact pain point you want to kill. They had a confocal dataset of organoids stained for γH2AX (DNA damage marker), and their approach was to manually trace nuclei one-by-one in ImageJ to measure area and fluorescence intensity. This is a team with access to MIT collaborators, mass spectrometers, and a dedicated imaging core facility — and they're still hand-drawing outlines around nuclei.
+**They're literally using ImageJ for manual nuclear segmentation in 2026.** That's the exact pain point you want to kill. They had a confocal dataset of organoids stained for γH2AX (DNA damage marker), and their approach was to manually trace nuclei one-by-one in ImageJ to measure area and fluorescence intensity. This is a team with access to top-tier collaborators, mass spectrometers, and a dedicated imaging core facility — and they're still hand-drawing outlines around nuclei.
 
 **Their 3D-to-2D collapse is a workaround, not a choice.** For Cell Painting, they acquired full z-stacks but then threw away all but one slice (the maximum cross-section) because analyzing the full 3D volume was too hard. That's a massive information loss in a system (organoids) where the whole point is that they're three-dimensional. A tool that made 3D segmentation and feature extraction accessible could genuinely change the quality of data coming out of these experiments.
 
@@ -198,7 +196,7 @@ Patient-Specific Midbrain Organoids with CRISPR Correction Recapitulate Neuronop
 
 **Where CozyBio is less relevant:** The RNA-seq pipeline, mass spectrometry, ELISA, and enzymatic assays are not imaging workflows. The GenAI use cases (protein design, single-cell clustering) don't directly apply to this paper.
 
-**Bottom line:** This paper represents a real-world example of wet-lab researchers doing tedious, manual image analysis in ImageJ on 3D organoid data — precisely the user profile and pain point CozyBio is targeting. The organoid niche (especially the 3D imaging of treated organoids with multiple fluorescent markers) aligns well with your early focus areas. If you were doing discovery interviews, Yi Lin and Stuart Adler would be ideal candidates to talk to about their imaging pain points.
+**Bottom line:** This paper represents a real-world example of wet-lab researchers doing tedious, manual image analysis in ImageJ on 3D organoid data — precisely the user profile and pain point CozyBio is targeting. The organoid niche (especially the 3D imaging of treated organoids with multiple fluorescent markers) aligns well with your early focus areas. If you were doing discovery interviews, two researchers from this paper would be ideal candidates to talk to about their imaging pain points.
 
 “””
 This is a good moment to narrow down. Here's my reasoning grounded in the discovery data, then the stories.
@@ -208,21 +206,21 @@ This is a good moment to narrow down. Here's my reasoning grounded in the discov
 
 ### Who We Talked To / Reviewed
 
-The discovery is based on direct researcher conversations (an unnamed biologist, Dr. Davide Mazza, Dr. Kyungmin Ji, Dr. Giulia Adriani) and detailed workflow analysis of six published papers spanning patient-derived organoids, vascularized tumor models, CAF-breast cancer co-cultures, plexiform neurofibroma 3D cultures, cortical organoids, and midbrain organoids.
+The discovery is based on direct researcher conversations (an unnamed biologist and three interviewed researchers) and detailed workflow analysis of six published papers spanning patient-derived organoids, vascularized tumor models, CAF-breast cancer co-cultures, plexiform neurofibroma 3D cultures, cortical organoids, and midbrain organoids.
 
 ---
 
 ### Key Insight 1: ImageJ Is the Default — and It's Manual
 
-Every lab surveyed uses ImageJ for at least part of their imaging workflow. Tasks performed manually in ImageJ include nuclear segmentation and tracing, fluorescence intensity measurement, cell counting, organoid size measurement, and western blot densitometry. One researcher explicitly said they "count by hand (hate it)." Even well-resourced labs with access to MIT collaborators and dedicated imaging cores are hand-drawing outlines around nuclei in 2026. No lab described a fully automated, end-to-end imaging pipeline.
+Every lab surveyed uses ImageJ for at least part of their imaging workflow. Tasks performed manually in ImageJ include nuclear segmentation and tracing, fluorescence intensity measurement, cell counting, organoid size measurement, and western blot densitometry. One researcher explicitly said they "count by hand (hate it)." Even well-resourced labs with access to major collaborators and dedicated imaging cores are hand-drawing outlines around nuclei in 2026. No lab described a fully automated, end-to-end imaging pipeline.
 
 ### Key Insight 2: 3D Data Is Acquired but Analyzed in 2D
 
-Multiple groups acquire full confocal z-stacks but collapse them to a single plane for analysis. Dr. Mazza confirmed this is driven by two practical constraints: 3D acquisition is time-consuming (a bottleneck for screening), and 3D segmentation is harder to run and harder to validate. This pattern — acquiring volumetric data but discarding the depth dimension — appeared consistently across organoid papers.
+Multiple groups acquire full confocal z-stacks but collapse them to a single plane for analysis. One interviewed researcher confirmed this is driven by two practical constraints: 3D acquisition is time-consuming (a bottleneck for screening), and 3D segmentation is harder to run and harder to validate. This pattern — acquiring volumetric data but discarding the depth dimension — appeared consistently across organoid papers.
 
 ### Key Insight 3: Expensive Proprietary Tools Fill the 3D Gap (Poorly)
 
-Labs that do attempt volumetric analysis rely on Volocity or IMARIS, both expensive and proprietary. Dr. Ji uses Volocity for 3D rendering and quantification. The vascularized PDAC group used IMARIS for spot detection, surface creation, and volume quantification. These tools are click-heavy, not scriptable, not reproducible, and cost upward of $10K per license. No lab mentioned a free tool that handles 3D segmentation satisfactorily.
+Labs that do attempt volumetric analysis rely on Volocity or IMARIS, both expensive and proprietary. One interviewed researcher uses Volocity for 3D rendering and quantification. The vascularized PDAC group used IMARIS for spot detection, surface creation, and volume quantification. These tools are click-heavy, not scriptable, not reproducible, and cost upward of $10K per license. No lab mentioned a free tool that handles 3D segmentation satisfactorily.
 
 ### Key Insight 4: Workflows Are Fragmented Across Many Tools
 
@@ -230,11 +228,11 @@ A typical pipeline touches three to six disconnected tools. Examples from the pa
 
 ### Key Insight 5: Coding Ability Varies Sharply
 
-One researcher said explicitly: "there are biologists like me who don't have much knowledge of coding." She uses R minimally and relies on ImageJ. Her peers who do code work in Python, especially for omics. Tools like Cellpose and StarDist exist but have not been adopted by the labs surveyed — Dr. Ji said she has "not yet used Cellpose or StarDist" but would be interested. The barrier appears to be accessibility, not awareness.
+One researcher said explicitly: "there are biologists like me who don't have much knowledge of coding." She uses R minimally and relies on ImageJ. Her peers who do code work in Python, especially for omics. Tools like Cellpose and StarDist exist but have not been adopted by the labs surveyed — one interviewed researcher said she has "not yet used Cellpose or StarDist" but would be interested. The barrier appears to be accessibility, not awareness.
 
 ### Key Insight 6: Qualitative Analysis Substitutes for Quantitative
 
-When automated tools aren't available, researchers fall back to qualitative descriptions. Dr. Adriani's group described neutrophil-cancer interactions with arrows and timepoint snapshots rather than tracked quantitatively — a deliberate scope choice driven by tool limitations. The cortical organoid paper noted co-localization by visual observation rather than computing standard metrics like Pearson's or Mander's coefficients.
+When automated tools aren't available, researchers fall back to qualitative descriptions. One interviewed group's study described neutrophil-cancer interactions with arrows and timepoint snapshots rather than tracked quantitatively — a deliberate scope choice driven by tool limitations. The cortical organoid paper noted co-localization by visual observation rather than computing standard metrics like Pearson's or Mander's coefficients.
 
 ### Key Insight 7: Morphometric Analysis Is Underused
 
@@ -265,7 +263,7 @@ These are chosen because they represent the single most repeated pain point acro
 *I want to* load a confocal z-stack and automatically segment and count individual nuclei in the full 3D volume,
 *so that* I don't have to manually trace nuclei one-by-one in ImageJ or collapse my data to a single 2D plane.
 
-**Discovery evidence:** Dr. Mazza's group manually segmented nuclei in ImageJ for γH2AX quantification. Dr. Ji manually counted nuclei in Volocity. The midbrain organoid group counted FOXP1+, SOX2+, Ki67+ cells by hand across dozens of fields of view. Every single lab surveyed performs this task manually. Dr. Mazza confirmed that 3D segmentation difficulty is a primary reason labs fall back to 2D analysis.
+**Discovery evidence:** One interviewed group manually segmented nuclei in ImageJ for γH2AX quantification. Another interviewed group manually counted nuclei in Volocity. The midbrain organoid group counted FOXP1+, SOX2+, Ki67+ cells by hand across dozens of fields of view. Every single lab surveyed performs this task manually. An interviewed researcher confirmed that 3D segmentation difficulty is a primary reason labs fall back to 2D analysis.
 
 **Acceptance criteria:** User drags a .tif/.czi z-stack onto the canvas → connects it to a 3D segmentation node → gets per-object labels and a total count → can visually inspect the result overlaid on the original volume → can export the count and label mask.
 
@@ -277,7 +275,7 @@ These are chosen because they represent the single most repeated pain point acro
 *I want to* measure the mean fluorescence intensity of a second channel within each segmented object,
 *so that* I can quantify marker expression (e.g., γH2AX, drug response markers) per cell without drawing ROIs by hand in ImageJ.
 
-**Discovery evidence:** Dr. Ji measured LOX and Pgp fluorescence in ImageJ with manual ROI selection. The cortical organoid group quantified γH2AX foci intensity, Nestin, MAP2, GFAP, and synapsin levels manually in ImageJ across dozens of conditions. The midbrain organoid group performed the same manual process for GCase, LAMP1, and multiple differentiation markers. This task always follows segmentation and is the second half of nearly every workflow described.
+**Discovery evidence:** One interviewed researcher measured LOX and Pgp fluorescence in ImageJ with manual ROI selection. The cortical organoid group quantified γH2AX foci intensity, Nestin, MAP2, GFAP, and synapsin levels manually in ImageJ across dozens of conditions. The midbrain organoid group performed the same manual process for GCase, LAMP1, and multiple differentiation markers. This task always follows segmentation and is the second half of nearly every workflow described.
 
 **Acceptance criteria:** User connects a segmentation output to a "Measure Intensity" node, selects which channel to measure → gets a table of per-object mean (and optionally median, max, integrated) intensity → can export as .csv.
 
@@ -295,7 +293,7 @@ Together, these two stories create the smallest pipeline that replaces the most 
 *I want to* determine whether signal from one channel falls inside structures segmented from another channel,
 *so that* I can prove spatial overlap quantitatively (e.g., "the drug is inside the cell, not outside") rather than asserting it from visual inspection.
 
-**Evidence:** The cortical organoid group assessed caspase-3 / Nestin co-localization by eye. The midbrain organoid group manually browsed z-stacks to assess GCase/LAMP1 overlap. Dr. Adriani's group described neutrophil-tumor interactions qualitatively with arrows. This maps directly to the LNP delivery use case (red dots inside blue blobs).
+**Evidence:** The cortical organoid group assessed caspase-3 / Nestin co-localization by eye. The midbrain organoid group manually browsed z-stacks to assess GCase/LAMP1 overlap. One interviewed group's study described neutrophil-tumor interactions qualitatively with arrows. This maps directly to the LNP delivery use case (red dots inside blue blobs).
 
 ---
 
@@ -305,7 +303,7 @@ Together, these two stories create the smallest pipeline that replaces the most 
 *I want to* automatically extract a panel of shape descriptors (volume, surface area, sphericity, solidity, elongation, eccentricity) from 3D-segmented objects,
 *so that* I can detect subtle morphological changes without reducing my analysis to a single crude metric like "longest axis."
 
-**Evidence:** The plexiform neurofibroma group used only longest axis as their shape descriptor. Dr. Mazza's group measured only nuclear area. The breast cancer CAF group extracted morphometrics through IMARIS menus one feature at a time. No lab computed a full morphometric panel automatically.
+**Evidence:** The plexiform neurofibroma group used only longest axis as their shape descriptor. One interviewed group measured only nuclear area. The breast cancer CAF group extracted morphometrics through IMARIS menus one feature at a time. No lab computed a full morphometric panel automatically.
 
 ---
 
@@ -335,4 +333,5 @@ Together, these two stories create the smallest pipeline that replaces the most 
 *I want to* save the full node graph with its parameters and share it with collaborators or re-run it on new datasets,
 *so that* my analysis is reproducible and doesn't require anyone to re-click through menus or re-write scripts.
 
-**Evidence:** Every paper reviewed used a different ad-hoc combination of tools (CellProfiler + MATLAB + scikit-learn; Volocity + ImageJ; IMARIS + Origin + Excel). No workflow was described in a way that could be directly reproduced by another lab. Dr. Mazza's group even used different tools for the same task (manual ImageJ for one experiment, automated CellProfiler for another) simply because the pipeline hadn't been set up yet at the time of the earlier experiment.
+**Evidence:** Every paper reviewed used a different ad-hoc combination of tools (CellProfiler + MATLAB + scikit-learn; Volocity + ImageJ; IMARIS + Origin + Excel). No workflow was described in a way that could be directly reproduced by another lab. One interviewed group even used different tools for the same task (manual ImageJ for one experiment, automated CellProfiler for another) simply because the pipeline hadn't been set up yet at the time of the earlier experiment.
+

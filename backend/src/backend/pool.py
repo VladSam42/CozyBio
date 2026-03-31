@@ -93,7 +93,7 @@ def import_sample(
 
         if send_event:
             send_event({"type": "pool_import_progress", "sample_id": sample_id,
-                         "step": "converting", "message": f"Converting to Zarr"})
+                         "step": "converting", "message": "Converting to Zarr"})
 
         zarr_path = sample_dir / "data.zarr"
         handle = write_ome_zarr(zarr_path, shape, axes, scales, data.dtype)

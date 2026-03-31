@@ -75,7 +75,7 @@ function savePrefs(s: ViewerState) {
       labelsVolumeVisible: s.labelsVolumeVisible,
     }
     localStorage.setItem(PREFS_KEY, JSON.stringify(p))
-  } catch {}
+  } catch { /* localStorage may be unavailable */ }
 }
 
 const prefs = loadPrefs()

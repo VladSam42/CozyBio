@@ -19,8 +19,8 @@ maintainability risks, and UI/UX issues, then prioritizes and proposes fixes.
 
 Before reviewing, read the project knowledge base:
 
-- `_docs/architecture/*.md` — architectural decisions and patterns
-- `_docs/history/*.md` — what was built and why (skim for relevant milestones)
+- `docs/architecture.md`, `docs/architecture/*.md` — architectural decisions and patterns
+- `docs/features/*.md` — what was built and why (skim for relevant milestones)
 - `.cursor/rules/*.mdc` — coding conventions (code-efficiency, frontend, backend)
 
 Ask the user what was implemented if not already clear. Understand the scope
@@ -39,7 +39,7 @@ Read all files touched by the implementation. For each file, understand:
 Evaluate every item below. Only report actual issues found — skip clean categories.
 
 **Architecture Alignment**
-- Does the code follow patterns defined in `_docs/architecture/`?
+- Does the code follow patterns defined in `docs/architecture.md` and `docs/architecture/`?
 - Are responsibilities in the right layer (backend vs frontend vs nodes)?
 - Does it respect the separation of concerns described in architecture docs?
 - Are new abstractions justified or do they fragment existing ones?

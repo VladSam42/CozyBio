@@ -4,15 +4,15 @@
 
 CozyBio has a working foundation: DataLoader node, SliceVolume node, neuroglancer-based 3D viewer with custom controls, node graph canvas with execution caching, and a project/start-screen UI. The next step is to refactor the UX toward a **demoable end-to-end pipeline** that would make a biologist sit up: load confocal data, segment nuclei in 3D, measure per-object stats, review results, and export.
 
-Informed by our product discovery (Dr. Mazza, Dr. Ji, Dr. Adriani, 6 published paper analyses) and design analysis of DaVinci Resolve, Houdini TOPs, and game engine visual scripting.
+Informed by our product discovery (three interviewed researchers, 6 published paper analyses) and design analysis of DaVinci Resolve, Houdini TOPs, and game engine visual scripting.
 
 ---
 
 ## Target Demo
 
-**Dr. Ji's pNF1 drug resistance workflow, end-to-end in CozyBio.**
+**An interviewed researcher's pNF1 drug resistance workflow, end-to-end in CozyBio.**
 
-Ji's current process: load confocal z-stacks of drug-treated pNF1 tumor cells, manually count "intact, spherical, evenly stained nuclei" by hand in Volocity ($10K+), switch to ImageJ for fluorescence intensity quantification. Two expensive tools, entirely manual, not reproducible.
+Current process: load confocal z-stacks of drug-treated pNF1 tumor cells, manually count "intact, spherical, evenly stained nuclei" by hand in Volocity ($10K+), switch to ImageJ for fluorescence intensity quantification. Two expensive tools, entirely manual, not reproducible.
 
 **CozyBio demo:** Import 5 tumor spheroid z-stacks → run 3D segmentation → measure per-object fluorescence → review results sample-by-sample → export CSV. Three nodes, one canvas, zero code.
 

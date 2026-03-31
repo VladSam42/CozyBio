@@ -24,6 +24,7 @@ Thumbs.db
 .idea/
 *.sw?
 *.suo
+.cursor/debug-*
 
 # Reference libraries (cloned for architecture analysis, not part of the project)
 ComfyUI/

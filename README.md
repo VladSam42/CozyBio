@@ -1,50 +1,49 @@
 # CozyBio
 
-AI-assisted 3D bioimage analysis platform. Replaces ImageJ/IMARIS with a modern browser-based interface — no coding required.
+AI-assisted 3D bioimage analysis platform. Replaces ImageJ/IMARIS with a modern browser-based interface -- no coding required.
+
+**Why CozyBio?** Every bioimage lab we surveyed manually traces nuclei, counts cells by hand, and collapses 3D data to 2D because existing tools can't handle volumetric analysis without expensive software or custom code. CozyBio gives wet-lab biologists a free, AI-assisted pipeline: load a confocal z-stack, segment in 3D, measure per-object, review and correct in an interactive viewer, export results. No coding, no IMARIS license.
+
+> **Status:** Early development (v0.3). Core pipeline works: load data, 3D segmentation (Cellpose), morphometric measurement, OME-Zarr visualization. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Prerequisites
 
 - **Python 3.12+** and [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - **Node.js 22+** and [pnpm](https://pnpm.io/installation)
 
-## Setup
+## Quick Start
 
 ```bash
-make setup
+make setup   # Install all dependencies
+make dev     # Start backend (:8000) + frontend (:5173)
 ```
 
-This installs backend Python dependencies (via uv) and frontend Node dependencies (via pnpm).
+Open **http://localhost:5173**. Test dataset: [Fluo-N3DH-CE on Zenodo](https://zenodo.org/records/11636385).
 
 ## Development
 
-Start both backend and frontend in one terminal:
-
 ```bash
-make dev
+make dev        # Run both servers concurrently
+make test       # Backend tests (pytest)
+make lint       # Lint backend (ruff) + frontend (eslint)
+make typecheck  # Type-check frontend (tsc)
+make format     # Auto-format backend (ruff)
+make check      # lint + typecheck + test (run before PRs)
 ```
 
-Or run them separately in two terminals:
+## Project Structure
 
-```bash
-make backend   # FastAPI on http://127.0.0.1:8000
-make frontend  # Vite on http://localhost:5173
-# if errors about nvm version: nvm install 22 && nvm use 22
 ```
-
-Then open **http://localhost:5173**.
+backend/    FastAPI + Python (uv) — REST API, pipeline runner, OME-Zarr serving
+frontend/   React + TypeScript (Vite + pnpm) — browser UI with neuroglancer 3D viewer
+nodes/      Processing node definitions (Python) — segmentation, measurement, loaders
+docs/       Architecture, PRD, feature history, feedback
+```
 
 ## Contributing
 
-Contributions are welcome. By submitting a pull request, you agree to the [Contributor License Agreement](CLA.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, guidelines, and how to add nodes. By submitting a PR, you agree to the [CLA](CLA.md).
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENCE) — free to use, modify, and share for noncommercial purposes. For commercial licensing, contact nicelir1996@gmail.com.
-
-## Project structure
-
-```
-backend/    Python (FastAPI + uv) — API server, runner, agent
-frontend/   React + TypeScript (Vite + pnpm) — browser UI
-_docs/      Architecture and product docs
-```
+[PolyForm Noncommercial 1.0.0](LICENSE) -- free to use, modify, and share for noncommercial purposes. For commercial licensing, contact nicelir1996@gmail.com.

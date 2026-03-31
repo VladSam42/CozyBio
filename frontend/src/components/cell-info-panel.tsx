@@ -1,21 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
-import {
-  Box,
-  Check,
-  AlertCircle,
-  Clock,
-  Loader2,
-  Layers,
-  Ruler,
-  Grid3X3,
-  ChevronUp,
-  ChevronDown,
-} from "lucide-react"
-import { useWorkflowStore } from "@/stores/workflow"
-import { useGraphStore } from "@/stores/graph"
-import { useProjectStore } from "@/stores/project"
-import { useViewerStore } from "@/stores/viewer"
-import { fetchTableData, type TableData } from "@/lib/api"
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Box, Check, AlertCircle, Clock, Loader2, Layers, Ruler, Grid3X3, ChevronUp, ChevronDown } from "lucide-react";
+import { useWorkflowStore } from "@/stores/workflow";
+import { useGraphStore } from "@/stores/graph";
+import { useProjectStore } from "@/stores/project";
+import { useViewerStore } from "@/stores/viewer";
+import { fetchTableData, type TableData } from "@/lib/api";
 
 const STATUS_LABEL: Record<string, { label: string; icon: React.ReactNode }> = {
   idle: { label: "Idle", icon: <Clock className="size-3.5 text-muted-foreground" /> },
@@ -23,7 +12,7 @@ const STATUS_LABEL: Record<string, { label: string; icon: React.ReactNode }> = {
   complete: { label: "Complete", icon: <Check className="size-3.5 text-emerald-500" /> },
   cached: { label: "Cached", icon: <Check className="size-3.5 text-emerald-500/60" /> },
   error: { label: "Error", icon: <AlertCircle className="size-3.5 text-destructive" /> },
-}
+};
 
 function MetaRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
   return (
@@ -34,71 +23,95 @@ function MetaRow({ icon, label, value }: { icon: React.ReactNode; label: string;
         <div className="text-xs">{value}</div>
       </div>
     </div>
-  )
+  );
 }
 
 function formatValue(v: number | string | null): string {
-  if (v === null) return "—"
-  if (typeof v === "string") return v
-  return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2)
+  if (v === null) return "—";
+  if (typeof v === "string") return v;
+  return Number.isInteger(v) ? v.toLocaleString() : v.toFixed(2);
 }
 
-function MeasurementTable({ projectId, workflowId, itemId, nodeId }: {
-  projectId: string; workflowId: string; itemId: string; nodeId: string
+function MeasurementTable({
+  projectId,
+  workflowId,
+  itemId,
+  nodeId,
+}: {
+  projectId: string;
+  workflowId: string;
+  itemId: string;
+  nodeId: string;
 }) {
-  const [data, setData] = useState<TableData | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [sort, setSort] = useState<{ col: number; dir: "asc" | "desc" } | null>(null)
-  const selectedSegmentId = useViewerStore((s) => s.selectedSegmentId)
-  const selectSegment = useViewerStore((s) => s.selectSegment)
+  const [data, setData] = useState<TableData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ col: number; dir: "asc" | "desc" } | null>(null);
+  const selectedSegmentId = useViewerStore((s) => s.selectedSegmentId);
+  const selectSegment = useViewerStore((s) => s.selectSegment);
+
+  const paramsKey = `${projectId}:${workflowId}:${itemId}:${nodeId}`;
+  const [activeKey, setActiveKey] = useState(paramsKey);
+  if (activeKey !== paramsKey) {
+    setActiveKey(paramsKey);
+    setData(null);
+    setLoading(true);
+    setError(null);
+  }
 
   useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setError(null)
+    let cancelled = false;
     fetchTableData(projectId, workflowId, itemId, nodeId)
-      .then((d) => { if (!cancelled) setData(d) })
-      .catch((e) => { if (!cancelled) setError(e.message) })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [projectId, workflowId, itemId, nodeId])
+      .then((d) => {
+        if (!cancelled) setData(d);
+      })
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, workflowId, itemId, nodeId]);
 
   const toggleSort = useCallback((colIdx: number) => {
     setSort((prev) => {
-      if (prev?.col !== colIdx) return { col: colIdx, dir: "asc" }
-      if (prev.dir === "asc") return { col: colIdx, dir: "desc" }
-      return null
-    })
-  }, [])
+      if (prev?.col !== colIdx) return { col: colIdx, dir: "asc" };
+      if (prev.dir === "asc") return { col: colIdx, dir: "desc" };
+      return null;
+    });
+  }, []);
 
   const sortedRows = useMemo(() => {
-    if (!data) return []
-    if (!sort) return data.rows
+    if (!data) return [];
+    if (!sort) return data.rows;
     return [...data.rows].sort((a, b) => {
-      const av = a[sort.col] ?? Infinity
-      const bv = b[sort.col] ?? Infinity
-      const cmp = typeof av === "string" || typeof bv === "string"
-        ? String(av).localeCompare(String(bv))
-        : (av as number) - (bv as number)
-      return sort.dir === "asc" ? cmp : -cmp
-    })
-  }, [data, sort])
+      const av = a[sort.col] ?? Infinity;
+      const bv = b[sort.col] ?? Infinity;
+      const cmp =
+        typeof av === "string" || typeof bv === "string"
+          ? String(av).localeCompare(String(bv))
+          : (av as number) - (bv as number);
+      return sort.dir === "asc" ? cmp : -cmp;
+    });
+  }, [data, sort]);
 
-  const labelColIdx = data?.columns.indexOf("label") ?? -1
+  const labelColIdx = data?.columns.indexOf("label") ?? -1;
 
   if (loading) {
     return (
       <div className="flex items-center justify-center py-6">
         <Loader2 className="size-4 animate-spin text-muted-foreground" />
       </div>
-    )
+    );
   }
   if (error) {
-    return <div className="px-3 py-2 text-xs text-destructive">{error}</div>
+    return <div className="px-3 py-2 text-xs text-destructive">{error}</div>;
   }
   if (!data || data.rows.length === 0) {
-    return <div className="px-3 py-2 text-xs text-muted-foreground">No measurements</div>
+    return <div className="px-3 py-2 text-xs text-muted-foreground">No measurements</div>;
   }
 
   return (
@@ -114,11 +127,8 @@ function MeasurementTable({ projectId, workflowId, itemId, nodeId }: {
               >
                 <span className="flex items-center gap-0.5">
                   {col}
-                  {sort?.col === ci && (
-                    sort.dir === "asc"
-                      ? <ChevronUp className="size-2.5" />
-                      : <ChevronDown className="size-2.5" />
-                  )}
+                  {sort?.col === ci &&
+                    (sort.dir === "asc" ? <ChevronUp className="size-2.5" /> : <ChevronDown className="size-2.5" />)}
                 </span>
               </th>
             ))}
@@ -126,8 +136,8 @@ function MeasurementTable({ projectId, workflowId, itemId, nodeId }: {
         </thead>
         <tbody>
           {sortedRows.map((row, ri) => {
-            const labelId = labelColIdx >= 0 ? row[labelColIdx] : null
-            const isSelected = labelId !== null && labelId === selectedSegmentId
+            const labelId = labelColIdx >= 0 ? row[labelColIdx] : null;
+            const isSelected = labelId !== null && labelId === selectedSegmentId;
             return (
               <tr
                 key={ri}
@@ -136,7 +146,7 @@ function MeasurementTable({ projectId, workflowId, itemId, nodeId }: {
                 }`}
                 onClick={() => {
                   if (typeof labelId === "number") {
-                    selectSegment(isSelected ? null : labelId)
+                    selectSegment(isSelected ? null : labelId);
                   }
                 }}
               >
@@ -146,45 +156,45 @@ function MeasurementTable({ projectId, workflowId, itemId, nodeId }: {
                   </td>
                 ))}
               </tr>
-            )
+            );
           })}
         </tbody>
       </table>
     </div>
-  )
+  );
 }
 
 export function CellInfoPanel() {
-  const selectedCell = useWorkflowStore((s) => s.selectedCell)
-  const state = useWorkflowStore((s) => s.state)
-  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
-  const nodeSchemas = useGraphStore((s) => s.nodeSchemas)
-  const nodeInstances = useGraphStore((s) => s.nodeInstances)
-  const projectId = useProjectStore((s) => s.currentProject?.id)
+  const selectedCell = useWorkflowStore((s) => s.selectedCell);
+  const state = useWorkflowStore((s) => s.state);
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId);
+  const nodeSchemas = useGraphStore((s) => s.nodeSchemas);
+  const nodeInstances = useGraphStore((s) => s.nodeInstances);
+  const projectId = useProjectStore((s) => s.currentProject?.id);
 
   if (!selectedCell || !state) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
         Select a cell in the workflow table to see details
       </div>
-    )
+    );
   }
 
-  const { itemId, nodeId } = selectedCell
-  const item = state.items.find((i) => i.id === itemId)
-  const cell = item?.cells[nodeId]
-  const instance = nodeInstances[nodeId]
-  const schema = instance ? nodeSchemas[instance.type] : null
-  const col = state.columns.find((c) => c.node_id === nodeId)
-  const meta = cell?.output_meta
-  const isLabels = schema?.outputs?.includes("LABELS")
-  const isTable = schema?.outputs?.includes("TABLE")
-  const isDone = cell?.status === "complete" || cell?.status === "cached"
-  const status = STATUS_LABEL[cell?.status ?? "idle"] ?? STATUS_LABEL.idle
+  const { itemId, nodeId } = selectedCell;
+  const item = state.items.find((i) => i.id === itemId);
+  const cell = item?.cells[nodeId];
+  const instance = nodeInstances[nodeId];
+  const schema = instance ? nodeSchemas[instance.type] : null;
+  const col = state.columns.find((c) => c.node_id === nodeId);
+  const meta = cell?.output_meta;
+  const isLabels = schema?.outputs?.includes("LABELS");
+  const isTable = schema?.outputs?.includes("TABLE");
+  const isDone = cell?.status === "complete" || cell?.status === "cached";
+  const status = STATUS_LABEL[cell?.status ?? "idle"] ?? STATUS_LABEL.idle;
 
-  const numLabels = meta?.num_labels as number | undefined
-  const shape = meta?.shape as number[] | undefined
-  const axes = meta?.axes as string[] | undefined
+  const numLabels = meta?.num_labels as number | undefined;
+  const shape = meta?.shape as number[] | undefined;
+  const axes = meta?.axes as string[] | undefined;
 
   return (
     <div className="flex h-full flex-col overflow-y-auto">
@@ -198,21 +208,13 @@ export function CellInfoPanel() {
       <div className="space-y-0.5 px-3 py-2">
         <MetaRow icon={status.icon} label="Status" value={status.label} />
 
-        {cell?.error && (
-          <div className="rounded bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-            {cell.error}
-          </div>
-        )}
+        {cell?.error && <div className="rounded bg-destructive/10 px-2 py-1.5 text-xs text-destructive">{cell.error}</div>}
 
         {isLabels && numLabels !== undefined && (
           <MetaRow
             icon={<Layers className="size-3.5" />}
             label="Segments Found"
-            value={
-              <span className="text-sm font-semibold">
-                {numLabels === 0 ? "None" : numLabels.toLocaleString()}
-              </span>
-            }
+            value={<span className="text-sm font-semibold">{numLabels === 0 ? "None" : numLabels.toLocaleString()}</span>}
           />
         )}
 
@@ -220,21 +222,11 @@ export function CellInfoPanel() {
           <MetaRow
             icon={<Box className="size-3.5" />}
             label="Output Shape"
-            value={
-              axes
-                ? axes.map((a, i) => `${a.toUpperCase()}=${shape[i]}`).join(" × ")
-                : shape.join(" × ")
-            }
+            value={axes ? axes.map((a, i) => `${a.toUpperCase()}=${shape[i]}`).join(" × ") : shape.join(" × ")}
           />
         )}
 
-        {meta?.dtype && (
-          <MetaRow
-            icon={<Grid3X3 className="size-3.5" />}
-            label="Data Type"
-            value={String(meta.dtype)}
-          />
-        )}
+        {meta?.dtype != null && <MetaRow icon={<Grid3X3 className="size-3.5" />} label="Data Type" value={String(meta.dtype)} />}
 
         {isLabels && numLabels !== undefined && numLabels > 0 && shape && (
           <MetaRow
@@ -259,14 +251,9 @@ export function CellInfoPanel() {
 
       {isTable && isDone && projectId && activeWorkflowId && (
         <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          <MeasurementTable
-            projectId={projectId}
-            workflowId={activeWorkflowId}
-            itemId={itemId}
-            nodeId={nodeId}
-          />
+          <MeasurementTable projectId={projectId} workflowId={activeWorkflowId} itemId={itemId} nodeId={nodeId} />
         </div>
       )}
     </div>
-  )
+  );
 }

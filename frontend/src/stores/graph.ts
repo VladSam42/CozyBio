@@ -108,8 +108,9 @@ function buildEdges(instances: NodeInstance[]): Edge[] {
 }
 
 function omit<T extends Record<string, unknown>>(obj: T, key: string): T {
-  const { [key]: _, ...rest } = obj
-  return rest as T
+  const copy = { ...obj }
+  delete copy[key]
+  return copy
 }
 
 export const useGraphStore = create<GraphState>((set, get) => ({
@@ -249,13 +250,14 @@ export const useGraphStore = create<GraphState>((set, get) => ({
       await apiDeleteNode(projectId, nodeId)
     }
     set((s) => {
-      const { [nodeId]: _, ...rest } = s.nodeInstances
+      const remaining = { ...s.nodeInstances }
+      delete remaining[nodeId]
       return {
         nodes: s.nodes.filter((n) => n.id !== nodeId),
         edges: s.edges.filter(
           (e) => e.source !== nodeId && e.target !== nodeId,
         ),
-        nodeInstances: rest,
+        nodeInstances: remaining,
         selectedNodeId: s.selectedNodeId === nodeId ? null : s.selectedNodeId,
       }
     })

@@ -1,4 +1,4 @@
-.PHONY: setup dev backend frontend lint clean
+.PHONY: setup dev backend frontend test lint typecheck format check clean
 
 setup:
 	cd backend && uv sync
@@ -16,9 +16,20 @@ backend:
 frontend:
 	cd frontend && pnpm dev
 
+test:
+	cd backend && uv run pytest
+
 lint:
+	cd backend && uv run ruff check .
 	cd frontend && pnpm lint
-	cd backend && uv run python -m py_compile src/backend/main.py
+
+typecheck:
+	cd frontend && pnpm tsc --noEmit
+
+format:
+	cd backend && uv run ruff format .
+
+check: lint typecheck test
 
 clean:
 	rm -rf frontend/node_modules frontend/dist
