@@ -19,12 +19,12 @@ Model adaptation should not feel like "training an AI." It should feel like **pr
 
 ## 2. Prerequisite: Segmentation Mask Display Overhaul
 
-Before Refine mode can work, segmentation overlays must be reworked for correction-grade visibility. The current fully-opaque, saturated masks hide cell morphology and make it impossible to judge boundaries, spot merged cells, or verify dim objects.
+Before Edit mode can work, segmentation overlays must be reworked for correction-grade visibility. The current fully-opaque, saturated masks hide cell morphology and make it impossible to judge boundaries, spot merged cells, or verify dim objects.
 
 **Requirements:**
 
-1. **Display modes** — The existing overlay paints each segmented object in a solid, highly saturated color (visible in the current UI). There must be an outline-only contours (default in Refine mode), semi-transparent tinted fill at adjustable opacity (default 25%, for normal viewing), and solid fill (current behavior, kept as legacy option).
-2. **Opacity slider** (0–100%) in the right panel when viewing segmentation results. The contour always remains visible regardless of fill opacity.
+1. **Display modes** — The existing overlay paints each segmented object in a solid, highly saturated color (visible in the current UI). There must be a semi-transparent tinted fill at adjustable opacity (default 25%, for normal viewing) and solid fill (current behavior, kept as legacy option). Edit mode defaults to low-opacity fill.
+2. **Opacity slider** (0–100%) in the right panel when viewing segmentation results.
 3. **Hold-H peek** — temporarily hides the overlay while held, revealing the raw image.
 4. **Color palette** — perceptually uniform, desaturated hues that don't compete with common fluorescence channels (DAPI, GFP, RFP). Must pass deuteranopia and protanopia simulation.
 
@@ -32,58 +32,60 @@ Rendering details, palette specification, and interaction design belong in a sep
 
 ---
 
-## 3. Where Refine Mode Lives in the UI
+## 3. Where Edit Mode Lives in the UI
 
 **Model adaptation adds no new panels or tabs.** It modifies the behavior of existing surfaces:
 
-- **Segment3D node** → gains a "Refine" mode toggle
-- **Config tab (right panel)** → gains a "Refine" section at the top when Refine mode is active, containing progress, status, the "Improve" action, and session summary
-- **Viewer** → gains a small floating tool palette and becomes interactive when Refine mode is active
+- **Segment3D node** → gains an "Edit" mode toggle (Tune icon on the node)
+- **Config tab (right panel)** → gains an "Edit" section at the top when Edit mode is active, containing progress, status, the "Improve" action, and session summary. Also accessible via "Edit" action in the Segment3D info panel.
+- **Viewer** → pencil/edit icon in toolbar; becomes interactive with contextual popovers when Edit mode is active
 - **Batch table** → shows propagation status after the model is improved
 
 ---
 
 ## 4. User Flow
 
-### 4.1 Entry Point: Activating Refine Mode
+### 4.1 Entry Point: Activating Edit Mode
 
 The user has already run their workflow and is looking at segmentation results. They notice problems — merged cells, missed cells, false positives, over-segmented fragments — and want to fix them.
 
-On top of the Neuroglancer viewer, a "Refine" button appears next to the existing eye icon, *only after the node has completed at least one run*. Clicking it:
+**Multiple entry points** all activate Edit mode:
+
+- A **pencil/edit icon** in the viewer toolbar (visible when viewing Segment3D output, after at least one run)
+- An **"Edit" action** in the Segment3D info panel (Config tab)
+- The **Tune icon** on the Segment3D node in the graph
+
+Clicking any entry point:
 
 1. Changes the node border to an amber/orange accent.
-2. Adds a "Refine" section at the top of the **Config tab** (see §4.2).
-3. Switches the viewer to correction mode — overlay goes to Outline Only, objects become interactive (hover highlights, click targets), and a **floating tool palette** appears (see §4.3).
-4. The cursor changes to reflect the active tool.
+2. Adds an "Edit" section at the top of the **Config tab** (see §4.2).
+3. Switches the viewer to correction mode — overlay switches to low-opacity fill, objects become interactive (hover highlights, click targets). See §4.3 for the interaction model.
 
-### 4.2 Refine Section in Config Tab
+### 4.2 Edit Section in Config Tab
 
-When Refine mode is active, a "Refine" section appears at the top of the Config tab, above the node's normal configuration options.
+When Edit mode is active, an "Edit" section appears at the top of the Config tab, above the node's normal configuration options.
 
 #### Progress
 
-A status block tracking progress toward the minimum required corrections:
+A status block tracking progress toward the minimum required corrections. The count reflects only **trainable corrections** (Add and Boundary Edit) — these produce entries in `labels.zarr` that the model can learn from. Removes are useful for cleaning up the current view but don't teach the model, so they don't count toward the threshold. The count is **global** across all images and samples.
 
 ```
 ╔══════════════════════════════════════╗
-║  REFINE                               ║
-║                                       ║
-║  Corrections on this image: 4         ║
-║  Corrected images: 1 of 5            ║
+║  EDIT                                 ║
 ║                                       ║
 ║  ┌──────────────────────────────┐    ║
 ║  │  ████████░░░░░░░░░░  4 / 10 │    ║
 ║  └──────────────────────────────┘    ║
 ║                                       ║
-║  Correct at least 10 objects across   ║
-║  2 or more images before improving.   ║
-║  This gives the model enough          ║
-║  examples to learn from.              ║
+║  Add or edit at least 10 objects      ║
+║  across 2 or more images before       ║
+║  improving. This gives the model      ║
+║  enough examples to learn from.       ║
 ║                                       ║
 ╚══════════════════════════════════════╝
 ```
 
-**Round 1 threshold** is model-dependent — the backend reports the minimum based on the segmentation model's adaptation requirements. For Cellpose-based models, the default is 10 corrections across at least 2 images. The UI displays whatever threshold the backend specifies; the explanatory text and progress bar adapt accordingly.
+**Round 1 threshold** is model-dependent — the backend reports the minimum based on the segmentation model's adaptation requirements. For Cellpose-based models, the default is 10 trainable corrections across at least 2 images. The UI displays whatever threshold the backend specifies; the explanatory text and progress bar adapt accordingly.
 
 **Round 2+ threshold** drops significantly. After a successful improvement, the model may be 95% accurate — forcing the user to find errors that don't exist is busywork (Design Principle 4). For subsequent rounds, the threshold is either lowered (e.g., 5 corrections, 1 image) or removed entirely, depending on what the backend reports. If no threshold applies, the "Improve" button is always enabled and the progress block shows only the correction count without a target.
 
@@ -94,8 +96,8 @@ A status block tracking progress toward the minimum required corrections:
 ║                                       ║
 ║  [ Improve Segmentation ]             ║
 ║                                       ║
-║  Runs the improved model on all       ║
-║  images you haven't corrected.        ║
+║  Learns from your corrections and      ║
+║  re-runs the model on all images.     ║
 ║                                       ║
 ╚══════════════════════════════════════╝
 ```
@@ -123,69 +125,50 @@ Disabled and grayed out until the threshold is met (round 1) or always enabled (
 
 After improvement, the status updates to "Improved (round 1, 11 corrections)" then "Improved (round 2, 14 corrections)" etc.
 
-"Reset to original model" is a subtle text link with confirmation: "This will undo the model improvements. Your manual corrections on individual images will be kept. Reset?"
+"Reset to original model" is a subtle text link with confirmation: "This will undo the model improvements and re-run segmentation with the original model. Your correction history is preserved — you can improve again. Reset?"
 
-"Done" exits Refine mode and returns to normal viewing. The node's standard configuration remains visible and scrollable below.
+"Done" exits Edit mode and returns to normal viewing. The node's standard configuration remains visible and scrollable below.
 
-### 4.3 Floating Tool Palette (Viewer Overlay)
+### 4.3 Contextual Interaction Model (Viewer)
 
-The tools live **on the viewer** as a compact floating palette — bottom-left corner, avoiding navigation controls (top-left) and scale bar (bottom-center). Four icon buttons in a horizontal row:
+Edit mode uses **contextual interactions** directly in the viewer — no floating tool palette, no tool modes, no tool switching. Actions are triggered by how and where the user clicks.
 
-```
-  ┌─────────────────────────────┐
-  │  [✕]  [✚]  [✂]  [⊕]       │
-  │   X    A    S    M          │
-  └─────────────────────────────┘
-```
-
-- **Size:** ~32×32px per button, ~160×48px total including padding.
-- **Style:** Semi-transparent background with backdrop blur, matching the viewer's native chrome (scale bar, axis controls).
-- **Labels:** Icon only; shortcut letter in small muted text below. Full names in hover tooltips:
-  - ✕: "Remove — click an incorrect object to delete it (X)"
-  - ✚: "Add — circle a missed cell to add it (A)"
-  - ✂: "Split — draw a line through merged cells to separate them (S)"
-  - ⊕: "Merge — click fragments of the same cell to combine them (M)"
-- **Selection:** Active tool has amber highlight. Only one tool active at a time. Clicking an active tool deselects it. Keyboard shortcuts toggle the same way.
-- **Select & Edit mode (no tool active):** When no tool is selected (click active tool to deselect, or press `Esc`), clicking an object **selects it** — showing its measurements in the right panel and enabling **boundary editing**. The selected object's contour becomes an editable path with draggable control nodes at vertices. Interaction follows standard vector-editing conventions:
+- **Click a segmented object** → selects it and shows a small **contextual popover** at the click point with actions: **[Remove]** and **[Edit boundary]**. The popover dismisses on click-away or `Esc`.
+- **Click empty space and drag** → draws a rough outline around a missed cell. The system auto-completes the boundary using the model's image encoder. The rough stroke appears as a dotted line while drawing; on mouse-up it morphs into a clean contour (~300ms). `Cmd+Z` to retry.
+- **"Remove" from popover** → the object flashes red (~200ms), then disappears. Use for false positives — debris, artifacts, background regions incorrectly segmented. Keyboard shortcut: `Delete`/`Backspace` removes the selected object without the popover.
+- **"Edit boundary" from popover** → the object's contour becomes an editable path with draggable control nodes at vertices:
   - **Click on an edge** between nodes to add a new node at that point.
   - **Drag a node** to reshape the boundary.
   - **Right-click a node** to remove it.
-  - Edges between nodes are not directly draggable — the user reshapes the boundary by moving nodes.
-  - Click away from the object or press `Esc` to deselect and commit the edit.
-
-  This means boundary adjustment requires no dedicated tool — it's the default behavior whenever the user selects an object. The cursor shows the default pointer in this mode, distinguishing it from tool-specific cursors (e.g., crosshair for Remove).
+  - Click away from the object or press `Esc` to commit the edit.
 
 ### 4.4 Making Corrections in the Viewer
 
-When Refine mode is active and a tool is selected, the viewer overlay becomes interactive. All corrections increment the count in the Config tab in real time.
+When Edit mode is active, the viewer overlay becomes interactive. Add and Boundary Edit corrections increment the progress count in the Config tab in real time (Removes don't count toward the threshold — they don't produce training data).
 
-#### Remove (X)
+#### Remove
 
-Click a segmented object. It flashes red (~200ms), then disappears. Use for false positives — debris, artifacts, background regions incorrectly segmented.
+Click a segmented object. A contextual popover appears. Click "Remove" (or press `Delete`/`Backspace`). The object flashes red (~200ms), then disappears. Use for false positives — debris, artifacts, background regions incorrectly segmented.
 
-#### Add (A)
+#### Add
 
-Draw a rough outline around a missed object. The system auto-completes the boundary using the model's image encoder — a loose scribble or even a single click on the cell center is sufficient. Precision is the model's job. The rough stroke appears as a dotted line while drawing; on mouse-up it morphs into a clean contour (~300ms). `Cmd+Z` to retry if wrong.
+Click on empty space (no segment under cursor) and drag a rough outline around a missed object. The system auto-completes the boundary using the model's image encoder — a loose scribble is sufficient. Precision is the model's job. The rough stroke appears as a dotted line while drawing; on mouse-up it morphs into a clean contour (~300ms). `Cmd+Z` to retry if wrong.
 
-#### Split (S)
+#### Boundary Editing
 
-Draw a line through a merged object. The system splits along the line, using the image signal to refine the boundary. Use for under-segmentation — the most common error in dense cell imaging. The line appears as a dashed white stroke; on completion, the single contour becomes two with distinct colors and a brief separation animation (~2px shift and settle).
-
-#### Merge (M)
-
-Click two or more fragments of the same cell to combine them. Each click selects a fragment (highlighted with a shared amber border). Double-click the last fragment or press `Enter` to execute the merge. Use for over-segmentation — the model broke one cell into multiple pieces, especially common in 3D where slice-to-slice continuity fails. On execution, the separate contours dissolve into a single contour with a new color. `Esc` cancels the selection without merging.
-
-#### Boundary Editing (via selection)
-
-Boundary adjustment is not a separate tool — it's the default selection behavior (see §4.3). When no tool is active, clicking an object selects it and exposes its contour as an editable node path. The user drags nodes to reshape the boundary, clicks edges to add nodes, and right-clicks nodes to remove them. This covers the most common fine-grained error: the model found the right cell but drew the contour too tight, too loose, or jagged. Each boundary edit counts as one correction when the user deselects or commits.
+Click an object. Popover appears. Click "Edit boundary." The contour becomes an editable node path. Drag nodes to reshape the boundary, click edges to add nodes, right-click nodes to remove them. This covers the most common fine-grained error: the model found the right cell but drew the contour too tight, too loose, or jagged. Each boundary edit counts as one correction when the user clicks away or presses `Esc` to commit.
 
 #### 3D Behavior
 
-Corrections are applied to the current 2D slice (XY, XZ, or YZ plane). **V1 does not propagate corrections through adjacent slices in real time** — real-time volumetric propagation is a hard unsolved problem and we will not promise it.
+Corrections are applied to the current 2D slice (XY plane for V1). Each correction is written to **two places**: into `data.zarr` for immediate display feedback, and into a separate sparse `labels.zarr` that serves as the persistent corrections record and training data source.
 
-Instead, corrections serve dual purpose: (1) they immediately fix the current slice's segmentation, and (2) they become 2D training labels for the model improvement step, which teaches the model to avoid the same class of error across all slices and images globally. Since the underlying model (Cellpose) operates on 2D slices, 2D correction labels are the natural training signal.
+The runner freely overwrites `data.zarr` on re-runs and after improvement — corrections survive in `labels.zarr` independently. Users can view their corrections as a separate segmentation layer, toggled independently of the model's output. `labels.zarr` accumulates corrections across all improvement rounds.
 
-**Developer flag — 3D mesh consistency:** When a cell is corrected on a 2D slice, the existing 3D mesh for that object becomes stale. The mesh must either be rebuilt from the updated slice stack or flagged as inconsistent until the next full model re-run. If full mesh rebuilding is not feasible for V1, the corrected cell's 3D representation should be visually marked as approximate and rebuilt during the improvement step.
+However, 2D corrections break 3D consistency. Cellpose 3D works by running its 2D network on every XY slice, then stitching predictions into volumetrically consistent 3D labels via flow tracking. A correction on slice z=15 only affects that slice — adjacent slices still have the original contours, creating a jagged 3D surface. This is a fundamental limitation: 2D edits cannot produce correct 3D labels.
+
+**Design tradeoff: corrections are training data, not final labels.** Rather than trying to propagate 2D corrections through adjacent slices (an unsolved problem), corrections serve as 2D training signal for Cellpose fine-tuning. When the user clicks "Improve Segmentation," the model learns from the corrected slices, then **re-segments all images from scratch** with proper 3D stitching. The improved model produces volumetrically consistent labels that incorporate what it learned from the corrections — without the 3D inconsistencies that direct editing would introduce.
+
+During the correction phase, the user sees their edits on the current slice immediately. The 3D view may show inconsistencies on corrected cells — this is expected and resolves after improvement. The UX communicates this: corrections are "marking up" the model's draft, not hand-sculpting the final result.
 
 ### 4.5 Undo/Redo
 
@@ -193,25 +176,24 @@ Instead, corrections serve dual purpose: (1) they immediately fix the current sl
 
 Real-time feedback: correction count and progress bar update on undo/redo. Undone objects reappear (if removed) or disappear (if added) with reversed animations. Target latency: < 50ms.
 
-The edit history persists for the Refine session. "Done" commits all corrections and clears the undo stack.
+The edit history persists for the Edit session. "Done" commits all corrections and clears the undo stack.
 
 ### 4.6 Improving the Model
 
-When the user clicks "Improve Segmentation," the system disables the Refine tools and the Segment3D node's "Run" button, but **does not lock the rest of the UI**. The user can continue navigating the viewer, switching images in the batch table, and reviewing measurements — all in read-only mode.
+When the user clicks "Improve Segmentation," the system disables the viewer's edit interactions and the Segment3D node's "Run" button, but **does not lock the rest of the UI**. The user can continue navigating the viewer, switching images in the batch table, and reviewing measurements — all in read-only mode.
 
 **Progress indicators:**
 
-1. A **non-modal banner** at the top of the Config tab's Refine section: "Improving segmentation... Learning from your 11 corrections across 2 images. ~45s remaining [Cancel]"
+1. A **non-modal banner** at the top of the Config tab's Edit section: "Improving segmentation... Learning from your 11 corrections across 2 images. ~45s remaining [Cancel]"
 2. The **Segment3D node** shows an animated progress bar at its bottom edge (consistent with §5).
-3. The **tool palette** in the viewer is grayed out and non-interactive.
 
 "Cancel" aborts the improvement with no changes. The user's corrections remain intact.
 
 **After completion:**
 
-The banner transitions to "✓ Segmentation improved — re-running on remaining images..." then dismisses. The batch table begins updating: corrected images keep their corrections (checkmark badge), uncorrected images show a spinner while being re-segmented, then update with new results. Changed object counts flash briefly.
+The banner transitions to "✓ Segmentation improved — re-running on all images..." then dismisses. The batch table shows a spinner on every image while the improved model re-segments them with proper 3D stitching. All images update with new results — including previously corrected ones, which now have 3D-consistent labels that incorporate what the model learned. Changed object counts flash briefly.
 
-### 4.7 Iterative Refinement
+### 4.7 Iterative Improvement
 
 After the first improvement round, the user inspects re-segmented images and corrects remaining errors. The round 2+ threshold is significantly lower than round 1 (see §4.2) — if the model is already 95% accurate, the user shouldn't need to hunt for errors that don't exist.
 
@@ -219,19 +201,19 @@ Typical convergence: **2–3 rounds**, based on the Cellpose 2.0 finding that 3�
 
 When satisfied, the user clicks "Done":
 
-- Exits Refine mode and returns the viewer to Tinted Fill overlay
+- Exits Edit mode and returns the viewer to Tinted Fill overlay
 - The Segment3D node shows a green checkmark with a badge (star or tuning-fork) indicating an improved model
-- The Refine section disappears from the Config tab
+- The Edit section disappears from the Config tab
 - The improved model becomes the default for this node — future runs use it
-- Downstream nodes re-run automatically (see §6.7)
+- Downstream nodes marked as stale — user re-runs manually (see §6.7)
 
 ### 4.8 Walkthrough
 
 > **A researcher** loads 5 confocal z-stacks of tumor organoids and runs Segment3D → MeasureObjects3D. Results: 236, 249, 278, 203, 400 objects per patch.
 >
-> She clicks into patch-0037 and spots problems: a clump where 4 cells read as 1, two debris fragments, a dim edge cell missed entirely, a large cell fragmented into three pieces, and a well-detected cell whose boundary cuts through the cytoplasm.
+> She clicks into patch-0037 and spots problems: a merged clump, two debris fragments, a dim edge cell missed entirely, and a well-detected cell whose boundary cuts through the cytoplasm.
 >
-> She clicks "Refine." Progress bar: "0 / 10." She presses `X` and clicks the debris — gone. `S` through the merged clump — 4 separate objects. `A` around the missed cell — contour snaps into place. `M` on the three fragments — click, click, double-click — one cell. She deselects the tool (`Esc`) and clicks a cell whose boundary cuts into the cytoplasm — control nodes appear on the contour and she drags two of them outward to the true cell edge. Progress: "8 / 10."
+> She clicks the pencil icon on the viewer toolbar. Progress bar: "0 / 10." She clicks a debris fragment — popover appears — "Remove" — gone. She clicks the other debris — Remove — gone. She clicks the merged clump — Remove — then draws rough circles around each of the individual cells where the clump was — contours snap into place. She draws around the missed edge cell — contour snaps. She clicks the cell with the bad boundary — popover — "Edit boundary" — control nodes appear and she drags two of them outward to the true cell edge. Progress: "8 / 10."
 >
 > She navigates to patch-0042, makes 4 corrections. Progress: "12 / 10 ✓." She clicks "Improve Segmentation." A banner appears in the Config tab; she reviews measurements on another image while waiting. ~45 seconds later: "✓ Segmentation improved."
 >
@@ -245,7 +227,7 @@ When satisfied, the user clicks "Done":
 |---|---|
 | Not yet run | Default (gray border) |
 | Run complete | Green checkmark, normal border |
-| Refine mode active | Amber/orange border, pulsing glow |
+| Edit mode active | Amber/orange border, pulsing glow |
 | Model improving | Amber border with animated progress bar at bottom edge |
 | Improved model saved | Green checkmark + badge icon (star/tuning-fork) |
 
@@ -257,17 +239,15 @@ Hovering the badge: "Improved model — 2 rounds, 14 corrections."
 
 ### 6.1 Re-run Scope After Improvement
 
-After improvement, three categories of images exist:
+After improvement, the improved model **re-segments all images** — including ones the user corrected. This is necessary because Cellpose 3D produces volumetrically consistent labels via 2D→3D stitching; 2D slice corrections cannot replicate this process and would leave corrected items with broken 3D consistency (see §4.4).
 
-- **(a) User-corrected images** — the user's corrections are sacred and never overwritten. The improved model does not re-run on these.
-- **(b) Model-generated results (not user-corrected)** — always eligible for re-running with the improved model. This includes images that were re-segmented by a previous round's improvement but never manually corrected.
-- **(c) Newly corrected images in the current round** — become category (a) after improvement runs.
+The user's corrections are not lost — they are preserved in a separate `labels.zarr` volume that the runner never touches. The improved model has learned from them and should produce better 3D labels that reflect the corrections. If it doesn't get everything right, the user makes a few more corrections in round 2. The corrections layer (`labels.zarr`) accumulates across all rounds and is always viewable independently.
 
-Key principle: **user corrections are permanent; model-generated results are always replaceable.**
+Key principle: **corrections teach the model; the model produces the final 3D labels.**
 
 ### 6.2 Resetting to the Original Model
 
-"Reset to original model" shows a confirmation: "This will undo the model improvements. Your manual corrections on individual images will be kept, but the model will go back to the original version for all other images. Reset?"
+"Reset to original model" shows a confirmation: "This will undo the model improvements and re-run segmentation with the original model. Your correction history is preserved — you can improve again. Reset?" On confirm, adapted model weights are deleted, all items are re-segmented with the original model, and the refine round counter resets to 0.
 
 ### 6.3 New Images After Improvement
 
@@ -279,40 +259,32 @@ Target: under 90 seconds for a typical round (5 images, ~200 cells each, GPU). T
 
 ### 6.5 Large 3D Volumes
 
-Corrections are made on the currently loaded slice. The improvement step uses 2D slices extracted from corrected regions as training data, consistent with how the model processes volumetric data. See §4.4 for 3D mesh consistency constraints.
+Corrections are made on the currently loaded XY slice and written to both `data.zarr` (display) and a sparse `labels.zarr` (persistent record). `labels.zarr` uses the same volume shape but only stores chunks for corrected slices — a few hundred KB per corrected slice instead of duplicating multi-GB volumes. The improvement step reads training data from `labels.zarr`, then re-segments all volumes from scratch with proper 3D stitching. See §4.4 for the 3D consistency rationale.
 
 ### 6.6 Minimum Correction Threshold
 
-The threshold behavior — model-dependent for round 1, reduced or removed for round 2+ — is fully specified in §4.2. The "Improve" button's enabled/disabled state and the progress bar text adapt to whatever the backend reports.
+The threshold counts only **trainable corrections** (Add and Boundary Edit) globally across all images. Removes don't count — they clean up the display but don't produce `labels.zarr` entries the model can learn from. The threshold behavior — model-dependent for round 1, reduced or removed for round 2+ — is fully specified in §4.2. The "Improve" button's enabled/disabled state and the progress bar text adapt to whatever the backend reports.
 
 If the user has enough corrections on only 1 image (round 1), the message reads: "Make corrections on at least one more image. Seeing different examples helps the model generalize."
 
 ### 6.7 Downstream Node Invalidation
 
-When Segment3D results change after improvement, downstream nodes (e.g., MeasureObjects3D) have stale data. The system handles this by:
-
-- Auto-rerunning downstream nodes after the improved model finishes re-segmenting, following the existing DAG invalidation pattern.
-- Showing an "Updating..." indicator on affected measurement table rows while downstream nodes re-run.
-- Reflecting the final state in the batch table only after all downstream nodes complete.
+After improvement, all items have new Segment3D output, so all downstream cells are stale. The system marks downstream cells as `stale` in `status.json` and shows a stale indicator in the batch table. The user re-runs downstream nodes manually. This avoids a cascade of automatic re-runs that could take minutes for large pools with measurement nodes.
 
 ### 6.8 Persistence
 
-Correction state (individual edits, improved model weights, round history) persists in the project file and survives page reload. If the user closes the browser mid-session, they can resume Refine mode where they left off. If closed during an improvement operation, the system either completes the operation server-side or rolls back to the pre-improvement state — the project must never be left inconsistent.
+Correction log, `labels.zarr` corrections, adapted model weights, and round history persist in the project folder and survive page reload. Corrections are preserved in `labels.zarr` independently of `data.zarr` — even if the runner overwrites `data.zarr` (re-run, improvement), the corrections layer remains viewable. If the user closes the browser mid-session, they can resume Edit mode where they left off. If closed during an improvement operation, the system either completes the operation server-side or rolls back to the pre-improvement state — the project must never be left inconsistent.
 
 ### 6.9 Keyboard Shortcuts
 
 | Key | Action |
 |---|---|
-| `R` | Toggle Refine mode (when Segment3D node selected) |
-| `X` | Toggle Remove tool |
-| `A` | Toggle Add tool |
-| `S` | Toggle Split tool |
-| `M` | Toggle Merge tool |
+| `E` | Toggle Edit mode (when Segment3D node selected) |
+| `Delete` / `Backspace` | Remove selected object (faster alternative to popover) |
 | `H` (hold) | Temporarily hide overlay |
 | `Cmd+Z` | Undo last correction |
 | `Cmd+Shift+Z` | Redo |
-| `Esc` | Deselect active tool (returns to inspect mode); if no tool active, exit Refine mode |
-| `Enter` | Execute merge (when fragments selected with Merge tool) |
+| `Esc` | Dismiss popover / exit boundary editing / exit Edit mode |
 
 ---
 
@@ -324,7 +296,7 @@ Correction state (individual edits, improved model weights, round history) persi
 | Corrections needed per pool | < 30 total across all rounds | Correction log |
 | User can explain what they did | "I fixed some mistakes and it got better" | Post-session interview |
 | Improvement propagation | Corrections on 2 images reduce errors on remaining 3 by ≥50% | Automated benchmarks |
-| Adoption | >60% of Segment3D users enter Refine at least once | Product analytics |
+| Adoption | >60% of Segment3D users enter Edit mode at least once | Product analytics |
 
 ---
 
@@ -334,4 +306,7 @@ Correction state (individual edits, improved model weights, round history) persi
 - **Collaborative refinement** — multiple users correcting the same pool.
 - **Model sharing/export** — saving improved models as reusable assets (though the checkpoint is saved in the project folder).
 - **Automatic quality scoring** — proactively flagging images that need corrections.
-- **Real-time 3D propagation** — correcting a cell on one slice and having the fix automatically propagate through adjacent slices. V1 handles this through the model improvement step instead (see §4.4).
+- **Real-time 3D propagation** — correcting a cell on one slice and having the fix automatically propagate through adjacent slices. Corrections are 2D training signal; proper 3D labels are produced by the improved model during re-segmentation (see §4.4).
+- **Outline-only rendering** — contour-only display mode (no fill). Requires custom shader work in neuroglancer. V1 uses low-opacity tinted fill instead.
+- **Split tool** — drawing a line through merged cells to separate them. V1 relies on Remove + Add for under-segmentation (remove the merged object, add individual cells).
+- **Merge tool** — clicking fragments to combine them. V1 relies on Remove + Add for over-segmentation (remove fragments, add one correct cell).

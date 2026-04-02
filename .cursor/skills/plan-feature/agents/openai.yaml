@@ -1,0 +1,4 @@
+interface:
+  display_name: "Plan Feature"
+  short_description: "Architect feature implementation plans from PRDs"
+  default_prompt: "Use $plan-feature to create an implementation plan for this PRD."

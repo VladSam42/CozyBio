@@ -79,18 +79,15 @@ my-experiment/
         load-data.json
         segment-nuclei.json
         measure-intensity.json
-      items/                  # Per-work-item execution state
+      items/                  # Per-work-item execution state + outputs
         sample-001/
           status.json          # Per-node: status, cache_key, output_meta, error
           overrides.json       # Per-parameter overrides (optional)
-  outputs/                   # Node execution outputs
-    my-workflow/
-      sample-001/
-        segment-nuclei/
-          data.zarr/
-          thumb.png
-        measure-intensity/
-          measurements.csv
+          segment-nuclei/      # Node execution output
+            data.zarr/
+            thumb.png
+          measure-intensity/
+            measurements.csv
 ```
 
 **Pool vs data/.** Files convert to OME-Zarr at import time, not at node execution. Pool always has consistent format, thumbnails, and instant viewer preview.
