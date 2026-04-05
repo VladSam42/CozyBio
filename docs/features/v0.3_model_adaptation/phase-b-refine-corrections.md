@@ -1,7 +1,5 @@
 # Phase B — Edit Mode + Corrections
 
-**Depends on:** Phase A (opacity control, colorblind palette)
-
 **Goal:** Users enter Edit mode on a completed Segment3D node, make corrections (Remove, Add, Boundary Edit) directly in the viewer. Corrections are dual-written: to `data.zarr` for immediate display, and to a sparse `labels.zarr` that serves as the persistent corrections record and training data for Phase C. The runner freely overwrites `data.zarr`; corrections survive independently.
 
 ---
@@ -203,3 +201,89 @@ At the end of Phase B, a user can:
 8. Click "Done" to exit Edit mode — correction log persists across page reload
 9. View corrections as a separate layer ("My corrections") independently of the model's output
 10. Re-run the workflow normally — corrections survive in `labels.zarr` (Run button disabled during active Edit to prevent mid-session overwrites)
+
+---
+
+## Implementation Stages
+
+Phase B is split into 5 sequential stages. Each produces a testable increment. Linear dependency: 1 → 2 → 3 → 4 → 5.
+
+### ✅ Stage 1: Refine Backend Infrastructure
+
+Pure backend — no frontend changes.
+
+**Build:**
+- Refine router: `POST .../refine/{node_id}/start`, `GET .../refine/{node_id}/state`, `POST .../refine/{node_id}/done`
+- Correction endpoint: `POST .../refine/{node_id}/items/{item_id}/correct` with `type` dispatch (Remove only)
+- Data layer: `state.json` persistence, `log.json` creation, `labels.zarr` initialization (mirror shape/dtype/chunks from `data.zarr`, sparse — only write touched chunks)
+- Remove backend: scan label voxels across slices → zero in `data.zarr` → compute RLE mask → write log entry → sync affected slices to `labels.zarr`
+- Zarr cache policy: switch `data.py` from `immutable` to `no-cache` + ETag for chunk paths under active refine sessions
+- WebSocket: broadcast `refine_correction_applied`
+
+**Validate with:** curl/httpie — POST a remove, verify `data.zarr` modified, `labels.zarr` has corrected slice, `log.json` has RLE entry, chunk re-fetch returns new ETag.
+
+**Spike first:** Confirm zarr-python can write individual chunks to a sparse store (`write_empty_chunks=False`) without initializing the full array.
+
+**Implementation Log (done):**
+- `backend/src/backend/refine.py` — Core module: path helpers, RLE encode/decode, `_ensure_labels_zarr` (mirrors data.zarr metadata, sparse fill_value=0), session lifecycle (`start`/`get_state`/`done`), `correct_remove` (scan+zero+RLE+log+sync), `is_refine_active` cache policy check, `register_active_sessions` for restart rehydration, `_get_num_labels` reads from `output_meta` instead of full-volume scan.
+- `backend/src/backend/routers/refine.py` — Router: all 4 endpoints, `CorrectionRequest` model, session-active guard (409 if inactive), `asyncio.to_thread` for IO-heavy ops, WS broadcast.
+- `backend/src/backend/routers/data.py` — `_zarr_cache_headers()`: `no-cache`+ETag when `is_refine_active`, else `immutable`.
+- `backend/src/backend/main.py` — `lifespan` hook calls `register_active_sessions` on startup; refine router registered.
+- `backend/tests/test_refine.py` — 23 tests: sparse zarr behavior, RLE roundtrips, session lifecycle, remove (zeroing/RLE/log/sync/state), downstream stale with output_meta preservation, cache path parsing.
+- Bugs found via preventive debug: (F1) `_count_labels` full-volume scan removed — reads `output_meta.num_labels` instead; (F3) corrections accepted without active session — added 409 guard; (F4) `done()` wiped downstream `output_meta` — now merges status into existing cell; (F2) `active_sessions` lost on restart — added lifespan rehydration.
+
+### Stage 2: Edit Mode UI + Remove Tool
+
+First user-visible feature. Wires frontend to Stage 1.
+
+**Build:**
+- `useRefineStore` — `active`, `nodeId`, `currentItemId`, `trainableCount`, `threshold`, `round`, `popoverTarget`, `sessionSummary`
+- Edit mode entry/exit — pencil icon in ExplorerView toolbar (gated on Segment3D output). Calls `POST .../refine/{node_id}/start`
+- `refreshLabelLayers()` on `ViewerHandle` — partial `restoreState` on segmentation + 3D label layer entries only, forcing NG to re-request visible chunks. Camera preserved
+- Custom `EventActionMap` — `addParent(editEventMap, POSITIVE_INFINITY)` binding `at:mousedown0`, reads `segmentSelectionState.selectedSegment`. Add/remove parent on edit mode toggle
+- NG click → store wiring (currently one-way store→viewer; this stage adds click-from-NG-to-store)
+- Contextual popover — React component at click position with [Remove] and [Edit boundary] (boundary disabled until Stage 4). Dismiss on click-away/Esc
+- Remove interaction — flash red via `segmentStatedColors`, restore after 200ms, POST, call `refreshLabelLayers()`
+- Config tab Edit section — progress block (trainable count / threshold), session summary, "Done" button. No "Improve" (Phase C)
+- Run button guard — disable while `useRefineStore.active`
+- Shortcuts: `Delete`/`Backspace` (remove selected), `Esc` (dismiss popover / exit edit mode)
+
+**Spike first:** Verify partial `restoreState` on label layers forces chunk re-fetch without resetting camera. The existing `swapLayerSources` already does full `restoreState` — study how it preserves camera and apply the same pattern.
+
+### Stage 3: Add Tool (SVG Overlay + Freehand Drawing)
+
+Introduces the HTML overlay system and coordinate conversion.
+
+**Build:**
+- SVG overlay component — absolutely positioned over NG container. `pointer-events: all` on SVG, `pointer-events: none` on NG during drawing
+- Pointer routing — click empty space + drag → overlay activates (freehand). Click segment → NG picking (Stage 2 popover)
+- Coordinate conversion — sample `viewer.mouseState.position` (Float32Array, GPU pick pipeline) at each `pointermove` for voxel-coordinate vertices. Forward synthetic `MouseEvent`s to NG container to keep `mouseState` updating while overlay captures events
+- Freehand stroke — `pointerdown` → `pointermove` → `pointerup`, render dotted `<path>` in SVG
+- Add backend — receives `{type: "add", slice_index, polygon_vertices}`, runs Cellpose `eval()` on cropped region (fallback: polygon rasterization), writes new label to `data.zarr` + `labels.zarr`, logs entry
+- Progress — Add increments trainable count (Remove doesn't)
+
+**Spike first:** Validate that synthetic `MouseEvent`s dispatched to NG's container update `mouseState.position`. If not, implement the fallback: manual screen→data transform via the slice view's `projectionParameters` affine.
+
+### Stage 4: Boundary Edit Tool
+
+Builds on Stage 3's overlay and coordinate conversion.
+
+**Build:**
+- Contour endpoint — `GET .../refine/{node_id}/items/{item_id}/contour?object_id=N&slice_index=Z`. Backend extracts via `skimage.measure.find_contours` + `approximate_polygon`, returns voxel vertices
+- Contour overlay — SVG `<path>` with draggable circle nodes at vertices. Data→screen projection via inverse of Stage 3's transform
+- Node interaction — drag to reshape, click edge to add node, right-click to remove node, click away/Esc to commit
+- Viewport sync — subscribe to `viewer.navigationState.changed`, reproject overlay coordinates on pan/zoom. Fallback: hide overlay during navigation, re-render on settle
+- Boundary Edit backend — rasterize new contour into `data.zarr`, write full corrected slice to `labels.zarr`, log with `old_contour` + `new_contour`
+- Enable "Edit boundary" in Stage 2's popover
+
+### Stage 5: Undo/Redo + Corrections Layer + Polish
+
+Cross-cutting concerns and finish.
+
+**Build:**
+- Undo/redo backend — `POST .../refine/{node_id}/items/{item_id}/undo`. Read `log.json` tail, reverse in `data.zarr` using stored params (RLE mask restore for Remove, contour rasterize for Add/Boundary Edit), re-sync to `labels.zarr`
+- Undo/redo frontend — `Cmd+Z` / `Cmd+Shift+Z`. Per-item stack. Progress count updates on undo/redo
+- Corrections layer — `labels.zarr` as second segmentation layer in viewer, toggled via `useRefineStore.showCorrectionsLayer`
+- State persistence — `GET .../refine/{node_id}/state` recovery on reload, rehydrate `useRefineStore`
+- Remaining shortcuts — `E` (toggle edit mode), full `Esc` chain
+- Edge cases — item navigation during edit mode, popover positioning near viewport edges

@@ -180,7 +180,15 @@ async def get_node_output(project_id: str, node_id: str):
 # ---------------------------------------------------------------------------
 
 ZARR_JSON_FILES = {".zgroup", ".zattrs", ".zarray"}
-ZARR_CACHE_HEADERS = {"Cache-Control": "public, max-age=3600, immutable"}
+_CACHE_IMMUTABLE = {"Cache-Control": "public, max-age=3600, immutable"}
+_CACHE_NO_CACHE = {"Cache-Control": "no-cache"}
+
+
+def _zarr_cache_headers(project_id: str, path: str) -> dict[str, str]:
+    from backend.refine import is_refine_active
+    if is_refine_active(project_id, path):
+        return _CACHE_NO_CACHE
+    return _CACHE_IMMUTABLE
 
 
 @router.get("/api/zarr/{project_id}/{path:path}")
@@ -192,9 +200,10 @@ async def serve_zarr(project_id: str, path: str, request: Request):
 
     stat = file_path.stat()
     etag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+    cache = _zarr_cache_headers(project_id, path)
 
     if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers={**ZARR_CACHE_HEADERS, "ETag": etag})
+        return Response(status_code=304, headers={**cache, "ETag": etag})
 
     content = await asyncio.to_thread(file_path.read_bytes)
     media = (
@@ -202,4 +211,4 @@ async def serve_zarr(project_id: str, path: str, request: Request):
         else "image/png" if file_path.suffix == ".png"
         else "application/octet-stream"
     )
-    return Response(content=content, media_type=media, headers={**ZARR_CACHE_HEADERS, "ETag": etag})
+    return Response(content=content, media_type=media, headers={**cache, "ETag": etag})
