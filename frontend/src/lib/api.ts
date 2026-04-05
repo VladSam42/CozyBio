@@ -438,6 +438,7 @@ export interface RunScope {
   scope?: "all" | "item" | "column" | "cell"
   item_id?: string
   node_id?: string
+  skip_cache?: boolean
 }
 
 export type UpdateNodeData = {

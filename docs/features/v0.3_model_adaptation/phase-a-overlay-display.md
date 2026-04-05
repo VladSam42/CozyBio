@@ -133,8 +133,65 @@ class Task:
 
 At the end of Phase A:
 
-1. Adjust segmentation overlay opacity from 0–100% via a slider in the viewer toolbar
-2. Hold H to temporarily hide the segmentation overlay, revealing the raw image
-3. See perceptually distinct, colorblind-accessible label colors that don't wash out fluorescence channels
-4. `scope=column` and `scope=cell` execution works correctly (including with expansion sub-items)
-5. Runner architecture supports custom execution plans (prerequisite for Phase B/C)
+1. ✅ Adjust segmentation overlay opacity from 0–100% via a slider in the viewer toolbar
+2. ✅ Hold H to temporarily hide the segmentation overlay, revealing the raw image
+3. ✅ See perceptually distinct, colorblind-accessible label colors that don't wash out fluorescence channels
+4. ✅ `scope=column` and `scope=cell` execution works correctly (including with expansion sub-items)
+5. ✅ Runner architecture supports custom execution plans (prerequisite for Phase B/C)
+
+---
+
+## Implementation Log
+
+### Goals 1–3: Overlay display (completed)
+
+**New file: `frontend/src/lib/viewer/palette.ts`** — 32-color Oklab palette. Exports `LABEL_PALETTE` (Rgb[]), `PALETTE_GLSL` (GLSL array string for 3D shader), `packRgba()` using BigInt shifts to avoid signed 32-bit overflow.
+
+**`frontend/src/lib/view-spec.ts`** — `resolveViewSpec` reads `output_meta.num_labels` into `ViewSpec.meta.numLabels`.
+
+**`frontend/src/lib/viewer/neuroglancer.ts`**:
+- `applyLabelColors(numLabels)` — populates NG `segmentStatedColors` Uint64Map for IDs 1–numLabels using palette.
+- `applyLabelOpacity(opacity)` — sets `selectedAlpha.value` on 2D seg layer. `notSelectedAlpha` stays 0.0.
+- `labels3dShader(alpha)` — generates GLSL with baked palette array and alpha. Rebuilt on `setLayers`.
+- `setLayers` / `swapLayerSources` — `requestAnimationFrame` after `restoreState` reapplies `applyLabelOpacity` + `applyLabelColors`. Both accept `numLabels?`.
+- `setLabelsVisible(visible)` — toggles only `(3D)`-suffixed layers (not 2D seg).
+- `initViewer` — deletes `keyh`/`keyn` from `getDefaultGlobalBindings()` (NG parent map, not direct bindings). Remaps NG help to `control+keyh`.
+
+**`frontend/src/lib/viewer/types.ts`** — `ViewerHandle` gained `setLabelOpacity`, `setLabelColors`. `setLayers`/`swapLayerSources` accept optional `numLabels`.
+
+**`frontend/src/stores/viewer.ts`** — `labelOpacity` state (default 0.25), persisted in `localStorage` prefs. `ViewSpec.meta` includes `numLabels?`.
+
+**`frontend/src/components/explorer-view.tsx`**:
+- Opacity slider (Popover + Slider) in toolbar, wired to `useViewerStore.labelOpacity`, synced via `setLabelOpacity` effect.
+- 3D label visibility toggle button.
+- H-peek: `keydown` → `setLabelsVisible(false)` + `setLabelOpacity(0)`; `keyup` → restore both. Guards: `repeat`, modifier keys, input elements.
+
+### Goals 4–5: Runner refactor (completed)
+
+**`backend/src/backend/runner.py`** — replaced monolithic `_run_item` (22-param, 157-line function) with Plan/Execute/Orchestrate architecture. Deleted `_run_item` and `_should_skip`.
+
+*Data types:* `Task` dataclass (`node_id`, `item_id`, `node_instance`, `node_class`, `skip_cache`, `extra_kwargs`). `ExecutionContext` dataclass (shared env: `project_root`, `project_id`, `workflow_id`, `root_sample_ids`, `send_event`, `cancel`).
+
+*Planning:*
+- `plan_workflow(project_id, project_root, workflow_id, registry, scope, item_id, node_id, skip_cache)` — iterates sorted nodes x active items. Scope-aware: in-scope pairs become `Task`s, out-of-scope pairs preloaded from `status.json`. `_discover_expansion()` reads expansion metadata and preloads sub-item outputs. Returns `(tasks, preloaded_outputs, preloaded_keys)`.
+- `plan_single_node(...)` — Phase C hook. One `Task` per item, preloads upstream from `status.json`.
+- `_in_scope()` accepts optional `downstream_nids` set for downstream inclusion.
+- `_downstream_of(sorted_nodes, target_node_id)` — forward DAG traversal returning all strictly-downstream node IDs.
+
+*Execution:* `WorkflowExecutor` class. `preload()` seeds `outputs`/`upstream_keys` from planner. `run(tasks)` emits `node_queued` events for all tasks upfront, then iterates with cancel checks. `_execute_task()` handles params, cache check (skippable), invocation, status writes, events, thumbnails, expansion. `_splice_expansion()` replaces parent-item tasks with sub-item copies. `_send()` enriches events with `project_id`/`workflow`.
+
+*Public API:* `run_workflow()` unchanged signature + new `skip_cache: bool`. Thin wrapper: `plan_workflow` → `WorkflowExecutor.preload` → `WorkflowExecutor.run`.
+
+**`backend/src/backend/routers/workflows.py`** — `RunWorkflowRequest` gained `skip_cache: bool`. Propagated through `run_workflow_endpoint` → `_run_workflow_and_broadcast` → `run_workflow`.
+
+**`frontend/src/lib/api.ts`** — `RunScope` gained `skip_cache?: boolean`.
+
+**`frontend/src/stores/graph.ts`** — `rerunNode` passes `skip_cache: true` with `scope: "column"`.
+
+**`frontend/src/components/samples-panel.tsx`** — "Re-run column", "Re-run sample", "Re-run selected cell" all pass `skip_cache: true`. Added `queued` entry to `STATUS_ICON` (blue clock).
+
+**`frontend/src/stores/workflow.ts`** — `handleWsEvent` handles `node_queued` → sets cell status `"queued"`. `getNodeAggregateStatus` treats `"queued"` as running.
+
+**`frontend/src/hooks/use-backend.ts`** — `node_queued` added to WS event routing list.
+
+**`backend/tests/test_runner.py`** — added `TestPlanWorkflow` (scope=all, expansion discovery, scope=column preloading, scope=column+expansion), `TestWorkflowExecutor` (basic execution, cancellation, preload), `TestPlanSingleNode` (skip_cache+extra_kwargs, parent upstream preloading). 15 total tests.

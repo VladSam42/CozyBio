@@ -283,7 +283,7 @@ export const useGraphStore = create<GraphState>((set, get) => ({
     if (!inst) return
     if (workflowId) {
       await updateWorkflowNode(projectId, workflowId, nodeId, { params: inst.params })
-      await apiRunWorkflow(projectId, workflowId, { scope: "column", node_id: nodeId })
+      await apiRunWorkflow(projectId, workflowId, { scope: "column", node_id: nodeId, skip_cache: true })
     } else {
       await apiUpdateNode(projectId, nodeId, { params: inst.params })
       set((s) => ({

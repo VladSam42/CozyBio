@@ -13,6 +13,7 @@ export interface ViewSpec {
     shape: number[]
     dtype: string
     pixel_sizes: number[]
+    numLabels?: number
   }
 }
 
@@ -27,6 +28,7 @@ interface ViewerState {
   opacity: number
   volumeMode: VolumeMode
   labelsVolumeVisible: boolean
+  labelOpacity: number
   position: Record<string, number>
   playing: boolean
   selectedSegmentId: number | null
@@ -36,6 +38,7 @@ interface ViewerState {
   selectSegment: (id: number | null) => void
   setContrast: (min: number, max: number) => void
   setOpacity: (opacity: number) => void
+  setLabelOpacity: (opacity: number) => void
   togglePanel: (panel: PanelId) => void
   setActivePanels: (panels: Set<PanelId>) => void
   setPosition: (pos: Record<string, number>) => void
@@ -56,6 +59,7 @@ interface ViewerPrefs {
   activePanels: PanelId[]
   volumeMode: VolumeMode
   labelsVolumeVisible: boolean
+  labelOpacity: number
 }
 
 function loadPrefs(): Partial<ViewerPrefs> {
@@ -73,6 +77,7 @@ function savePrefs(s: ViewerState) {
       activePanels: [...s.activePanels],
       volumeMode: s.volumeMode,
       labelsVolumeVisible: s.labelsVolumeVisible,
+      labelOpacity: s.labelOpacity,
     }
     localStorage.setItem(PREFS_KEY, JSON.stringify(p))
   } catch { /* localStorage may be unavailable */ }
@@ -91,6 +96,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
   opacity: 1,
   volumeMode: prefs.volumeMode ?? "max",
   labelsVolumeVisible: prefs.labelsVolumeVisible ?? true,
+  labelOpacity: prefs.labelOpacity ?? 0.25,
   position: {},
   playing: false,
   selectedSegmentId: null,
@@ -126,6 +132,7 @@ export const useViewerStore = create<ViewerState>((set, get) => ({
 
   setContrast: (min, max) => set({ contrastMin: min, contrastMax: max }),
   setOpacity: (opacity) => set({ opacity }),
+  setLabelOpacity: (opacity) => set({ labelOpacity: opacity }),
 
   togglePanel(panel) {
     const current = get().activePanels
@@ -162,7 +169,8 @@ useViewerStore.subscribe((state, prev) => {
   if (
     state.activePanels !== prev.activePanels ||
     state.volumeMode !== prev.volumeMode ||
-    state.labelsVolumeVisible !== prev.labelsVolumeVisible
+    state.labelsVolumeVisible !== prev.labelsVolumeVisible ||
+    state.labelOpacity !== prev.labelOpacity
   ) {
     savePrefs(state)
   }

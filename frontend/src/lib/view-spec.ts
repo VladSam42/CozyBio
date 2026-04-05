@@ -74,6 +74,7 @@ export function resolveViewSpec(
 
   const layers: ViewSpec["layers"] = []
   let imageMeta: Record<string, unknown> | null = null
+  let labelsNumLabels: number | undefined
 
   for (const tmpl of template.layers) {
     const [kind, key] = tmpl.ref.split(".")
@@ -109,11 +110,16 @@ export function resolveViewSpec(
     if (tmpl.type === "image" && !imageMeta && layerMeta) {
       imageMeta = layerMeta
     }
+    if (tmpl.type === "labels" && layerMeta && typeof layerMeta.num_labels === "number") {
+      labelsNumLabels = layerMeta.num_labels as number
+    }
   }
 
   if (layers.length === 0) return null
 
-  return { layers, meta: metaFromOutput(imageMeta) }
+  const meta = metaFromOutput(imageMeta)
+  if (meta && labelsNumLabels !== undefined) meta.numLabels = labelsNumLabels
+  return { layers, meta }
 }
 
 /**

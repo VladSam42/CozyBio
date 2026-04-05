@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils"
 
 const STATUS_ICON: Record<string, React.ReactNode> = {
   idle: <Clock className="size-3 text-muted-foreground/50" />,
+  queued: <Clock className="size-3 text-blue-400" />,
   running: <Loader2 className="size-3 animate-spin text-blue-500" />,
   complete: <Check className="size-3 text-emerald-500" />,
   cached: <Check className="size-3 text-emerald-500/60" />,
@@ -227,7 +228,7 @@ export function SamplesPanel() {
                     <ContextMenuItem
                       onClick={() => {
                         if (projectId && wfId)
-                          runWorkflow(projectId, wfId, { scope: "column", node_id: col.node_id })
+                          runWorkflow(projectId, wfId, { scope: "column", node_id: col.node_id, skip_cache: true })
                       }}
                     >
                       Re-run column
@@ -312,7 +313,7 @@ export function SamplesPanel() {
                         if (projectId && wfId) {
                           const first = state.items.find((i) => i.sample_id === sampleId)
                           if (first)
-                            runWorkflow(projectId, wfId, { scope: "item", item_id: first.id })
+                            runWorkflow(projectId, wfId, { scope: "item", item_id: first.id, skip_cache: true })
                         }
                       }}
                     >
@@ -326,6 +327,7 @@ export function SamplesPanel() {
                               scope: "cell",
                               item_id: item.id,
                               node_id: selectedCell.nodeId,
+                              skip_cache: true,
                             })
                         }}
                       >

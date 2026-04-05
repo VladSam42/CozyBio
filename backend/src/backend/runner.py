@@ -5,6 +5,7 @@ import json
 import logging
 import shutil
 import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -363,15 +364,469 @@ def _resolve_upstream(
     return resolved
 
 
-def _should_skip(scope: str, iid: str, nid: str, item_id: str | None, node_id: str | None) -> bool:
-    """Return True if this (item, node) pair is out of the requested execution scope."""
+# ---------------------------------------------------------------------------
+# Plan / Execute / Orchestrate data types
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Task:
+    node_id: str
+    item_id: str
+    node_instance: dict        # recipe JSON from graph/
+    node_class: type           # CozyNode subclass
+    skip_cache: bool = False
+    extra_kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ExecutionContext:
+    project_root: Path
+    project_id: str
+    workflow_id: str
+    root_sample_ids: set[str]
+    send_event: Callable[[dict], None] | None = None
+    cancel: threading.Event | None = None
+
+
+# ---------------------------------------------------------------------------
+# Planning
+# ---------------------------------------------------------------------------
+
+
+def _in_scope(
+    scope: str, iid: str, nid: str,
+    target_item_id: str | None, target_node_id: str | None,
+    downstream_nids: set[str] | None = None,
+) -> bool:
+    if scope == "all":
+        return True
     if scope == "cell":
-        return iid != item_id or nid != node_id
+        if iid != target_item_id:
+            return False
+        return nid == target_node_id or (downstream_nids is not None and nid in downstream_nids)
     if scope == "item":
-        return iid != item_id
+        return iid == target_item_id
     if scope == "column":
-        return nid != node_id
-    return False
+        return nid == target_node_id or (downstream_nids is not None and nid in downstream_nids)
+    return True
+
+
+def _downstream_of(sorted_nodes: list[dict], target_node_id: str) -> set[str]:
+    """Return node IDs that are strictly downstream of target in the DAG."""
+    downstream: set[str] = {target_node_id}
+    for node in sorted_nodes:
+        nid = node["id"]
+        if nid in downstream:
+            continue
+        for inp in node.get("inputs", {}).values():
+            if isinstance(inp, dict) and inp.get("node") in downstream:
+                downstream.add(nid)
+                break
+    downstream.discard(target_node_id)
+    return downstream
+
+
+def _discover_expansion(
+    wf_mod: Any,
+    project_root: Path,
+    workflow_id: str,
+    item_id: str,
+    node_id: str,
+    cell: dict[str, Any],
+    preloaded_outputs: dict[tuple[str, str], dict],
+    preloaded_keys: dict[tuple[str, str], str],
+) -> list[str] | None:
+    """If cell shows expansion, discover sub-items and preload their outputs.
+    Returns sub-item IDs or None."""
+    meta = cell.get("output_meta")
+    if not meta or not isinstance(meta, dict) or not meta.get("expand"):
+        return None
+    count = meta.get("count", 0)
+    if count == 0:
+        return None
+    sub_ids: list[str] = []
+    for i in range(count):
+        sub_id = f"{item_id}_{i}"
+        sub_ids.append(sub_id)
+        sub_cell = wf_mod.read_item_status(
+            project_root, workflow_id, sub_id,
+        ).get(node_id, {})
+        sub_meta = sub_cell.get("output_meta")
+        if sub_meta:
+            preloaded_outputs[(sub_id, node_id)] = sub_meta
+            preloaded_keys[(sub_id, node_id)] = sub_cell.get("cache_key", "")
+    return sub_ids
+
+
+def plan_workflow(
+    project_id: str,
+    project_root: Path,
+    workflow_id: str,
+    registry: Any,
+    scope: str = "all",
+    item_id: str | None = None,
+    node_id: str | None = None,
+    skip_cache: bool = False,
+) -> tuple[list[Task], dict[tuple[str, str], dict], dict[tuple[str, str], str]]:
+    """Plan which (node, item) tasks to execute and preload cached outputs.
+
+    Returns (tasks, preloaded_outputs, preloaded_keys).
+    preloaded_outputs values are raw output_meta dicts.
+
+    When skip_cache=True, the target node(s) and all downstream nodes are
+    included as tasks with skip_cache=True, forcing re-execution.
+    """
+    from backend import workflow as wf_mod
+
+    graph_dir = f"workflows/{workflow_id}/graph"
+    recipe_nodes = storage.list_nodes(project_id, graph_dir=graph_dir)
+    if not recipe_nodes:
+        return [], {}, {}
+
+    sorted_nodes = _topo_sort(recipe_nodes)
+    wf_data = wf_mod.read_workflow(project_root, workflow_id)
+    active_items: list[str] = list(wf_data["sample_ids"])
+
+    downstream_nids: set[str] | None = None
+    if skip_cache and node_id and scope in ("column", "cell"):
+        downstream_nids = _downstream_of(sorted_nodes, node_id)
+
+    tasks: list[Task] = []
+    preloaded_outputs: dict[tuple[str, str], dict] = {}
+    preloaded_keys: dict[tuple[str, str], str] = {}
+
+    for node in sorted_nodes:
+        nid = node["id"]
+        cls = registry.get(node["type"])
+        if cls is None:
+            raise RuntimeError(f"Unknown node type: {node['type']}")
+
+        next_active: list[str] = []
+        for iid in list(active_items):
+            cell = wf_mod.read_item_status(
+                project_root, workflow_id, iid,
+            ).get(nid, {})
+
+            if _in_scope(scope, iid, nid, item_id, node_id, downstream_nids):
+                tasks.append(Task(
+                    node_id=nid, item_id=iid,
+                    node_instance=node, node_class=cls,
+                    skip_cache=skip_cache,
+                ))
+            else:
+                meta = cell.get("output_meta")
+                if meta:
+                    preloaded_outputs[(iid, nid)] = meta
+                    preloaded_keys[(iid, nid)] = cell.get("cache_key", "")
+
+            sub_ids = _discover_expansion(
+                wf_mod, project_root, workflow_id, iid, nid,
+                cell, preloaded_outputs, preloaded_keys,
+            )
+            next_active.extend(sub_ids if sub_ids else [iid])
+
+        active_items = next_active
+
+    return tasks, preloaded_outputs, preloaded_keys
+
+
+def plan_single_node(
+    project_id: str,
+    project_root: Path,
+    workflow_id: str,
+    registry: Any,
+    node_id: str,
+    item_ids: list[str],
+    *,
+    skip_cache: bool = True,
+    extra_kwargs: dict[str, Any] | None = None,
+) -> tuple[list[Task], dict[tuple[str, str], dict], dict[tuple[str, str], str]]:
+    """Plan execution of a single node on specific items.
+
+    Pre-loads upstream cached outputs from status.json so the executor
+    can resolve inputs without running upstream nodes.
+    """
+    from backend import workflow as wf_mod
+
+    graph_dir = f"workflows/{workflow_id}/graph"
+    recipe_nodes = storage.list_nodes(project_id, graph_dir=graph_dir)
+    by_id = {n["id"]: n for n in recipe_nodes}
+    node = by_id.get(node_id)
+    if not node:
+        raise RuntimeError(f"Node '{node_id}' not found in workflow graph")
+
+    cls = registry.get(node["type"])
+    if cls is None:
+        raise RuntimeError(f"Unknown node type: {node['type']}")
+
+    wf_data = wf_mod.read_workflow(project_root, workflow_id)
+    root_sample_ids = set(wf_data["sample_ids"])
+    upstream_nids = [
+        v["node"] for v in node.get("inputs", {}).values()
+        if isinstance(v, dict) and "node" in v
+    ]
+
+    tasks: list[Task] = []
+    preloaded_outputs: dict[tuple[str, str], dict] = {}
+    preloaded_keys: dict[tuple[str, str], str] = {}
+
+    for iid in item_ids:
+        tasks.append(Task(
+            node_id=node_id, item_id=iid,
+            node_instance=node, node_class=cls,
+            skip_cache=skip_cache,
+            extra_kwargs=dict(extra_kwargs) if extra_kwargs else {},
+        ))
+        parent = _parent_item_id(iid, root_sample_ids)
+        lookup_iids = [iid] if iid == parent else [iid, parent]
+        for lookup_iid in lookup_iids:
+            status = wf_mod.read_item_status(project_root, workflow_id, lookup_iid)
+            for upstream_nid in upstream_nids:
+                cell = status.get(upstream_nid, {})
+                meta = cell.get("output_meta")
+                if meta and (lookup_iid, upstream_nid) not in preloaded_outputs:
+                    preloaded_outputs[(lookup_iid, upstream_nid)] = meta
+                    preloaded_keys[(lookup_iid, upstream_nid)] = cell.get("cache_key", "")
+
+    return tasks, preloaded_outputs, preloaded_keys
+
+
+# ---------------------------------------------------------------------------
+# Execution
+# ---------------------------------------------------------------------------
+
+
+class WorkflowExecutor:
+    """Runs a sequence of Tasks, managing shared output state."""
+
+    def __init__(self, ctx: ExecutionContext) -> None:
+        self.ctx = ctx
+        self.outputs: dict[tuple[str, str], Any] = {}
+        self.upstream_keys: dict[tuple[str, str], str] = {}
+        self._wf_mod: Any = None
+
+    def preload(
+        self, item_id: str, node_id: str, output_meta: dict, cache_key: str,
+    ) -> None:
+        self.outputs[(item_id, node_id)] = (output_meta,)
+        self.upstream_keys[(item_id, node_id)] = cache_key
+
+    def run(self, tasks: list[Task]) -> None:
+        from backend import workflow as wf_mod
+        self._wf_mod = wf_mod
+
+        for t in tasks:
+            self._send({"type": "node_queued", "node_id": t.node_id, "item_id": t.item_id})
+
+        i = 0
+        while i < len(tasks):
+            if self.ctx.cancel and self.ctx.cancel.is_set():
+                return
+            sub_ids = self._execute_task(tasks[i])
+            if sub_ids:
+                self._splice_expansion(tasks, i, tasks[i].item_id, sub_ids)
+            i += 1
+
+    def _send(self, evt: dict) -> None:
+        evt.setdefault("project_id", self.ctx.project_id)
+        evt.setdefault("workflow", self.ctx.workflow_id)
+        if self.ctx.send_event:
+            self.ctx.send_event(evt)
+
+    def _execute_task(self, task: Task) -> list[str] | None:
+        """Execute a single task. Returns sub-item IDs if expansion occurred."""
+        nid = task.node_id
+        iid = task.item_id
+        cls = task.node_class
+        node = task.node_instance
+        ntype = node["type"]
+        wf_mod = self._wf_mod
+
+        schema = cls.get_schema()
+        schema_inputs = schema["inputs"]
+        pool_params = _workflow_provided_params(schema_inputs)
+
+        item_overrides = wf_mod.get_overrides(
+            self.ctx.project_root, self.ctx.workflow_id, iid,
+        )
+        node_overrides = item_overrides.get(nid, {})
+        resolved = resolve_params(schema_inputs, node.get("params", {}), node_overrides)
+
+        sample_id = _parent_item_id(iid, self.ctx.root_sample_ids)
+        for key in pool_params:
+            if key not in resolved:
+                resolved[key] = sample_id
+
+
+        try:
+            extra = cls.cache_extra(project_root=self.ctx.project_root, **resolved)
+        except Exception:
+            extra = None
+        new_key = _cache_key_for_resolved(
+            ntype, resolved, self.upstream_keys, iid,
+            node.get("inputs", {}), self.ctx.root_sample_ids, extra,
+        )
+
+        if not task.skip_cache:
+            cell = wf_mod.read_item_status(
+                self.ctx.project_root, self.ctx.workflow_id, iid,
+            ).get(nid, {})
+            if (
+                cell.get("cache_key") == new_key
+                and _has_output(cell, self.ctx.project_root, self.ctx.workflow_id, iid, nid)
+            ):
+                self.outputs[(iid, nid)] = (cell["output_meta"],)
+                self.upstream_keys[(iid, nid)] = new_key
+                self._send({"type": "node_cached", "node_id": nid, "item_id": iid})
+                return None
+
+        self._send({"type": "node_executing", "node_id": nid, "item_id": iid})
+        output_dir = (
+            self.ctx.project_root / "workflows" / self.ctx.workflow_id
+            / "items" / iid / nid
+        )
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            resolved_inputs = _resolve_upstream(
+                iid, node.get("inputs", {}), self.outputs, self.ctx.root_sample_ids,
+            )
+            node_obj = cls()
+            func = getattr(node_obj, cls.FUNCTION)
+            progress = _make_progress(nid, self.ctx.project_id, self.ctx.send_event)
+            result = func(
+                **resolved_inputs,
+                **{k: v for k, v in resolved.items() if v is not None},
+                **task.extra_kwargs,
+                project_root=self.ctx.project_root,
+                node_id=nid,
+                output_dir=output_dir,
+                progress=progress,
+            )
+
+            wf_mod.write_item_cell(
+                self.ctx.project_root, self.ctx.workflow_id, iid, nid,
+                {
+                    "status": "complete",
+                    "cache_key": new_key,
+                    "output_meta": result[0] if result else None,
+                    "error": None,
+                },
+            )
+            self.outputs[(iid, nid)] = result
+            self.upstream_keys[(iid, nid)] = new_key
+
+            self._send({
+                "type": "node_executed",
+                "node_id": nid,
+                "item_id": iid,
+                "output_meta": result[0] if result else None,
+            })
+
+            # Thumbnail
+            if result and result[0] and not (isinstance(result[0], dict) and result[0].get("expand")):
+                if "TABLE" in cls.RETURN_TYPES:
+                    pass
+                elif "LABELS" in cls.RETURN_TYPES:
+                    _generate_labels_thumbnail(
+                        output_dir, result[0], node,
+                        self.outputs, iid, self.ctx.root_sample_ids,
+                    )
+                else:
+                    _generate_output_thumbnail(output_dir, result[0])
+                thumb = output_dir / "thumb.png"
+                if not thumb.exists():
+                    pool_thumb = Path(result[0].get("zarr_path", "")).parent / "thumb.png"
+                    if pool_thumb.exists():
+                        shutil.copy2(pool_thumb, thumb)
+
+            # Expansion
+            if result and result[0] and isinstance(result[0], dict) and result[0].get("expand"):
+                expand_meta = result[0]
+                count = expand_meta.get("count", 0)
+                sub_item_ids: list[str] = []
+                for si in range(count):
+                    sub_id = f"{sample_id}_{si}"
+                    sub_item_ids.append(sub_id)
+
+                    sub_dir = (
+                        self.ctx.project_root / "workflows" / self.ctx.workflow_id
+                        / "items" / sub_id
+                    )
+                    sub_dir.mkdir(parents=True, exist_ok=True)
+                    wf_mod._write_json(sub_dir / "status.json", {})
+                    wf_mod._write_json(sub_dir / "overrides.json", {})
+
+                    items_list = expand_meta.get("items", [])
+                    sub_out_meta = items_list[si] if si < len(items_list) else {}
+                    wf_mod.write_item_cell(
+                        self.ctx.project_root, self.ctx.workflow_id, sub_id, nid,
+                        {
+                            "status": "complete",
+                            "cache_key": new_key,
+                            "output_meta": sub_out_meta,
+                            "error": None,
+                        },
+                    )
+                    self.outputs[(sub_id, nid)] = (sub_out_meta,)
+                    self.upstream_keys[(sub_id, nid)] = new_key
+                return sub_item_ids
+
+            return None
+
+        except Exception as e:
+            logger.exception(f"Error executing node {nid} for item {iid}")
+            wf_mod.write_item_cell(
+                self.ctx.project_root, self.ctx.workflow_id, iid, nid,
+                {
+                    "status": "error",
+                    "cache_key": None,
+                    "output_meta": None,
+                    "error": str(e),
+                },
+            )
+            self._send({
+                "type": "execution_error",
+                "node_id": nid,
+                "item_id": iid,
+                "error": str(e),
+            })
+            return None
+
+    @staticmethod
+    def _splice_expansion(
+        tasks: list[Task], current_idx: int,
+        parent_item_id: str, sub_item_ids: list[str],
+    ) -> None:
+        """Replace remaining tasks that reference parent_item_id with
+        copies for each sub-item. On incremental re-runs where the planner
+        already discovered expansion, downstream tasks already have sub-item
+        IDs, so this is a no-op by design."""
+        i = current_idx + 1
+        while i < len(tasks):
+            if tasks[i].item_id == parent_item_id:
+                original = tasks[i]
+                new_tasks = [
+                    Task(
+                        node_id=original.node_id,
+                        item_id=sub_id,
+                        node_instance=original.node_instance,
+                        node_class=original.node_class,
+                        skip_cache=original.skip_cache,
+                        extra_kwargs=original.extra_kwargs,
+                    )
+                    for sub_id in sub_item_ids
+                ]
+                tasks[i:i + 1] = new_tasks
+                i += len(new_tasks)
+            else:
+                i += 1
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
 
 
 def run_workflow(
@@ -382,217 +837,32 @@ def run_workflow(
     scope: str = "all",
     item_id: str | None = None,
     node_id: str | None = None,
+    skip_cache: bool = False,
     send_event: Callable[[dict], None] | None = None,
     cancel: threading.Event | None = None,
 ) -> None:
-    """Execute a workflow: iterate nodes (topo-sorted), then items per node."""
+    """Execute a workflow: plan tasks then run them via WorkflowExecutor."""
     from backend import workflow as wf_mod
 
     project_root = storage.project_root(project_id)
-    graph_dir = f"workflows/{workflow_id}/graph"
-    recipe_nodes = storage.list_nodes(project_id, graph_dir=graph_dir)
-    if not recipe_nodes:
-        return
-
-    sorted_nodes = _topo_sort(recipe_nodes)
     wf_data = wf_mod.read_workflow(project_root, workflow_id)
 
-    active_items: list[dict[str, Any]] = [
-        {"id": sid, "sample_id": sid, "sub_index": None}
-        for sid in wf_data["sample_ids"]
-    ]
-    root_sample_ids = set(wf_data["sample_ids"])
-
-    outputs: dict[tuple[str, str], Any] = {}
-    upstream_keys: dict[tuple[str, str], str] = {}
-
-    def _send(evt: dict) -> None:
-        evt.setdefault("project_id", project_id)
-        evt.setdefault("workflow", workflow_id)
-        if send_event:
-            send_event(evt)
-
-    for node in sorted_nodes:
-        nid = node["id"]
-        ntype = node["type"]
-
-        cls = registry.get(ntype)
-        if cls is None:
-            raise RuntimeError(f"Unknown node type: {ntype}")
-
-        schema = cls.get_schema()
-        schema_inputs = schema["inputs"]
-        pool_params = _workflow_provided_params(schema_inputs)
-
-        for item in list(active_items):
-            if cancel and cancel.is_set():
-                return
-            _run_item(
-                item, node=node, nid=nid, ntype=ntype, cls=cls,
-                schema_inputs=schema_inputs, pool_params=pool_params,
-                scope=scope, item_id=item_id, node_id=node_id,
-                project_root=project_root, workflow_id=workflow_id,
-                root_sample_ids=root_sample_ids,
-                outputs=outputs, upstream_keys=upstream_keys,
-                active_items=active_items, wf_mod=wf_mod,
-                project_id=project_id, send_event=send_event, _send=_send,
-            )
-
-
-def _run_item(
-    item: dict[str, Any],
-    *,
-    node: dict[str, Any],
-    nid: str,
-    ntype: str,
-    cls: Any,
-    schema_inputs: dict[str, Any],
-    pool_params: set[str],
-    scope: str,
-    item_id: str | None,
-    node_id: str | None,
-    project_root: Path,
-    workflow_id: str,
-    root_sample_ids: set[str],
-    outputs: dict[tuple[str, str], Any],
-    upstream_keys: dict[tuple[str, str], str],
-    active_items: list[dict[str, Any]],
-    wf_mod: Any,
-    project_id: str,
-    send_event: Callable[[dict], None] | None,
-    _send: Callable[[dict], None],
-) -> None:
-    iid = item["id"]
-
-    # --- Scope filtering ---
-    if _should_skip(scope, iid, nid, item_id, node_id):
-        cached_cell = wf_mod.read_item_status(project_root, workflow_id, iid).get(nid, {})
-        if cached_cell.get("output_meta"):
-            outputs[(iid, nid)] = (cached_cell["output_meta"],)
-            upstream_keys[(iid, nid)] = cached_cell.get("cache_key", "")
-        return
-
-    # --- Resolve params ---
-    item_overrides = wf_mod.get_overrides(project_root, workflow_id, iid)
-    node_overrides = item_overrides.get(nid, {})
-    resolved = resolve_params(schema_inputs, node.get("params", {}), node_overrides)
-
-    for key in pool_params:
-        if key not in resolved:
-            resolved[key] = item["sample_id"]
-
-    # --- Cache check ---
-    try:
-        extra = cls.cache_extra(project_root=project_root, **resolved)
-    except Exception:
-        extra = None
-    new_key = _cache_key_for_resolved(
-        ntype, resolved, upstream_keys, iid, node.get("inputs", {}),
-        root_sample_ids, extra,
+    tasks, preloaded_outputs, preloaded_keys = plan_workflow(
+        project_id, project_root, workflow_id, registry, scope, item_id, node_id,
+        skip_cache=skip_cache,
     )
-    cell = wf_mod.read_item_status(project_root, workflow_id, iid).get(nid, {})
-    if (
-        cell.get("cache_key") == new_key
-        and _has_output(cell, project_root, workflow_id, iid, nid)
-    ):
-        outputs[(iid, nid)] = (cell["output_meta"],)
-        upstream_keys[(iid, nid)] = new_key
-        _send({"type": "node_cached", "node_id": nid, "item_id": iid})
+    if not tasks:
         return
 
-    # --- Execute ---
-    _send({"type": "node_executing", "node_id": nid, "item_id": iid})
-
-    output_dir = project_root / "workflows" / workflow_id / "items" / iid / nid
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    try:
-        resolved_inputs = _resolve_upstream(
-            iid, node.get("inputs", {}), outputs, root_sample_ids,
-        )
-        node_obj = cls()
-        func = getattr(node_obj, cls.FUNCTION)
-        progress = _make_progress(nid, project_id, send_event)
-        result = func(
-            **resolved_inputs,
-            **{k: v for k, v in resolved.items() if v is not None},
-            project_root=project_root,
-            node_id=nid,
-            output_dir=output_dir,
-            progress=progress,
-        )
-
-        wf_mod.write_item_cell(project_root, workflow_id, iid, nid, {
-            "status": "complete",
-            "cache_key": new_key,
-            "output_meta": result[0] if result else None,
-            "error": None,
-        })
-        outputs[(iid, nid)] = result
-        upstream_keys[(iid, nid)] = new_key
-
-        _send({
-            "type": "node_executed",
-            "node_id": nid,
-            "item_id": iid,
-            "output_meta": result[0] if result else None,
-        })
-
-        # --- Thumbnail ---
-        if result and result[0] and not (isinstance(result[0], dict) and result[0].get("expand")):
-            if "TABLE" in cls.RETURN_TYPES:
-                pass
-            elif "LABELS" in cls.RETURN_TYPES:
-                _generate_labels_thumbnail(
-                    output_dir, result[0], node, outputs, iid, root_sample_ids,
-                )
-            else:
-                _generate_output_thumbnail(output_dir, result[0])
-            thumb = output_dir / "thumb.png"
-            if not thumb.exists():
-                pool_thumb = Path(result[0].get("zarr_path", "")).parent / "thumb.png"
-                if pool_thumb.exists():
-                    shutil.copy2(pool_thumb, thumb)
-
-        # --- Expansion ---
-        if result and result[0] and isinstance(result[0], dict) and result[0].get("expand"):
-            expand_meta = result[0]
-            count = expand_meta.get("count", 0)
-            new_items: list[dict[str, Any]] = []
-            for si in range(count):
-                sub_id = f"{item['sample_id']}_{si}"
-                sub_item = {"id": sub_id, "sample_id": item["sample_id"], "sub_index": si}
-
-                sub_dir = project_root / "workflows" / workflow_id / "items" / sub_id
-                sub_dir.mkdir(parents=True, exist_ok=True)
-                wf_mod._write_json(sub_dir / "status.json", {})
-                wf_mod._write_json(sub_dir / "overrides.json", {})
-
-                sub_out_meta = expand_meta.get("items", [{}])[si] if si < len(expand_meta.get("items", [])) else {}
-                wf_mod.write_item_cell(project_root, workflow_id, sub_id, nid, {
-                    "status": "complete",
-                    "cache_key": new_key,
-                    "output_meta": sub_out_meta,
-                    "error": None,
-                })
-                outputs[(sub_id, nid)] = (sub_out_meta,)
-                upstream_keys[(sub_id, nid)] = new_key
-                new_items.append(sub_item)
-
-            idx = next(i for i, a in enumerate(active_items) if a["id"] == iid)
-            active_items[idx:idx + 1] = new_items
-
-    except Exception as e:
-        logger.exception(f"Error executing node {nid} for item {iid}")
-        wf_mod.write_item_cell(project_root, workflow_id, iid, nid, {
-            "status": "error",
-            "cache_key": None,
-            "output_meta": None,
-            "error": str(e),
-        })
-        _send({
-            "type": "execution_error",
-            "node_id": nid,
-            "item_id": iid,
-            "error": str(e),
-        })
+    ctx = ExecutionContext(
+        project_root=project_root,
+        project_id=project_id,
+        workflow_id=workflow_id,
+        root_sample_ids=set(wf_data["sample_ids"]),
+        send_event=send_event,
+        cancel=cancel,
+    )
+    executor = WorkflowExecutor(ctx)
+    for (iid, nid), output_meta in preloaded_outputs.items():
+        executor.preload(iid, nid, output_meta, preloaded_keys[(iid, nid)])
+    executor.run(tasks)

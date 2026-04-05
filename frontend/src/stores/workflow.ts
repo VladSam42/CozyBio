@@ -171,6 +171,9 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
         let updated: CellState
 
         switch (type) {
+          case "node_queued":
+            updated = { ...prevCell, status: "queued" }
+            break
           case "node_executing":
             updated = { ...prevCell, status: "running" }
             break
@@ -208,7 +211,7 @@ export const useWorkflowStore = create<WorkflowStoreState>((set, get) => ({
     for (const item of state.items) {
       const cell = item.cells[nodeId]
       if (!cell || cell.status === "idle") continue
-      if (cell.status === "running") hasRunning = true
+      if (cell.status === "running" || cell.status === "queued") hasRunning = true
       if (cell.status === "error") hasError = true
       if (cell.status === "complete" || cell.status === "cached") complete++
     }

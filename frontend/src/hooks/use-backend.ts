@@ -51,7 +51,7 @@ export function useBackend() {
           if (data.workflow) {
             useWorkflowStore.getState().handleWsEvent(data)
           } else if (
-            ["node_executing", "node_cached", "node_executed", "node_progress", "execution_error", "execution_complete", "workflow_cancelled"].includes(data.type)
+            ["node_queued", "node_executing", "node_cached", "node_executed", "node_progress", "execution_error", "execution_complete", "workflow_cancelled"].includes(data.type)
           ) {
             useGraphStore.getState().handleWsEvent(data)
           }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useCallback } from "react";
-import { Box, Camera, Layers, Loader2, Microscope, Pause, Play, SunMedium } from "lucide-react";
+import { Box, Camera, Eye, Layers, Loader2, Microscope, Pause, Play, SunMedium } from "lucide-react";
 import { useViewerStore, type ViewSpec } from "@/stores/viewer";
 import { createViewer, type ViewerHandle, type PanelId, type LayerSpec } from "@/lib/viewer";
 import { canSwapSpec } from "@/lib/view-spec";
@@ -171,8 +171,10 @@ export function ExplorerView() {
   const playing = useViewerStore((s) => s.playing);
   const volumeMode = useViewerStore((s) => s.volumeMode);
   const labelsVolumeVisible = useViewerStore((s) => s.labelsVolumeVisible);
+  const labelOpacity = useViewerStore((s) => s.labelOpacity);
   const togglePanel = useViewerStore((s) => s.togglePanel);
   const setContrast = useViewerStore((s) => s.setContrast);
+  const setLabelOpacity = useViewerStore((s) => s.setLabelOpacity);
   const setVolumeMode = useViewerStore((s) => s.setVolumeMode);
   const setLabelsVolumeVisible = useViewerStore((s) => s.setLabelsVolumeVisible);
 
@@ -214,7 +216,7 @@ export function ExplorerView() {
         type: l.type,
       }));
       const spatialAxes = spec.meta?.axes.filter((a) => a === "x" || a === "y" || a === "z") ?? ["x", "y"];
-      handle.setLayers(absLayers, spatialAxes);
+      handle.setLayers(absLayers, spatialAxes, spec.meta?.numLabels);
       prevSpecRef.current = spec;
     }
 
@@ -244,12 +246,13 @@ export function ExplorerView() {
     }));
     const spatialAxes = viewSpec.meta?.axes.filter((a) => a === "x" || a === "y" || a === "z") ?? ["x", "y"];
 
+    const numLabels = viewSpec.meta?.numLabels;
     const isSwap = prev && canSwapSpec(prev, viewSpec);
     if (isSwap) {
-      const ok = handle.swapLayerSources(absLayers);
-      if (!ok) handle.setLayers(absLayers, spatialAxes);
+      const ok = handle.swapLayerSources(absLayers, numLabels);
+      if (!ok) handle.setLayers(absLayers, spatialAxes, numLabels);
     } else {
-      handle.setLayers(absLayers, spatialAxes);
+      handle.setLayers(absLayers, spatialAxes, numLabels);
     }
   }, [viewSpec]);
 
@@ -273,10 +276,15 @@ export function ExplorerView() {
     handleRef.current?.setVolumeMode(volumeMode);
   }, [volumeMode]);
 
-  // Sync labels volume visibility → viewer (re-apply after layer rebuilds via viewSpec dep)
+  // Sync labels visibility → viewer (re-apply after layer rebuilds via viewSpec dep)
   useEffect(() => {
-    handleRef.current?.setLabelsVolumeVisible(labelsVolumeVisible);
+    handleRef.current?.setLabelsVisible(labelsVolumeVisible);
   }, [labelsVolumeVisible, viewSpec]);
+
+  // Sync label opacity → viewer
+  useEffect(() => {
+    handleRef.current?.setLabelOpacity(labelOpacity);
+  }, [labelOpacity]);
 
   // Sync segment selection → viewer
   const selectedSegmentId = useViewerStore((s) => s.selectedSegmentId);
@@ -284,7 +292,32 @@ export function ExplorerView() {
     handleRef.current?.selectSegment(selectedSegmentId);
   }, [selectedSegmentId]);
 
-  const dimDebounceRef = useRef<ReturnType<typeof setTimeout>>();
+  // H-peek: hold H to temporarily hide all label layers
+  useEffect(() => {
+    const isInput = (el: EventTarget | null) =>
+      el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "h" && e.key !== "H") return;
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isInput(e.target)) return;
+      handleRef.current?.setLabelsVisible(false);
+      handleRef.current?.setLabelOpacity(0);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== "h" && e.key !== "H") return;
+      if (e.ctrlKey || e.metaKey || e.altKey || isInput(e.target)) return;
+      const s = useViewerStore.getState();
+      handleRef.current?.setLabelsVisible(s.labelsVolumeVisible);
+      handleRef.current?.setLabelOpacity(s.labelOpacity);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, []);
+
+  const dimDebounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const handleDimChange = useCallback((dim: string, value: number) => {
     useViewerStore.getState().setDimensionPosition(dim, value);
     clearTimeout(dimDebounceRef.current);
@@ -346,6 +379,29 @@ export function ExplorerView() {
                 </TooltipTrigger>
                 <TooltipContent>{labelsVolumeVisible ? "Hide 3D labels" : "Show 3D labels"}</TooltipContent>
               </Tooltip>
+            )}
+            {hasLabels && (
+              <Popover>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                      <Button variant="ghost" size="icon" className="size-7">
+                        <Eye className="size-3.5" />
+                      </Button>
+                    </PopoverTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>Label opacity (hold H to peek)</TooltipContent>
+                </Tooltip>
+                <PopoverContent align="end" className="w-56">
+                  <div className="flex flex-col gap-3">
+                    <span className="text-xs font-medium">Label opacity</span>
+                    <Slider min={0} max={1} step={0.01} value={[labelOpacity]} onValueChange={([v]) => setLabelOpacity(v)} />
+                    <div className="flex justify-between text-[10px] text-muted-foreground">
+                      <span>{Math.round(labelOpacity * 100)}%</span>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
             )}
             <ContrastPopover contrastMin={contrastMin} contrastMax={contrastMax} dtype={meta.dtype} onChange={setContrast} />
             <Tooltip>

@@ -45,6 +45,7 @@ class RunWorkflowRequest(BaseModel):
     scope: str = "all"
     item_id: str | None = None
     node_id: str | None = None
+    skip_cache: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -186,8 +187,9 @@ async def run_workflow_endpoint(project_id: str, wf_id: str, req: RunWorkflowReq
     scope = req.scope if req else "all"
     item_id = req.item_id if req else None
     node_id = req.node_id if req else None
+    skip_cache = req.skip_cache if req else False
     q: stdlib_queue.Queue = stdlib_queue.Queue()
-    asyncio.create_task(_run_workflow_and_broadcast(project_id, wf_id, scope, item_id, node_id, q, cancel))
+    asyncio.create_task(_run_workflow_and_broadcast(project_id, wf_id, scope, item_id, node_id, q, cancel, skip_cache=skip_cache))
     return {"started": True}
 
 
@@ -247,6 +249,8 @@ async def _run_workflow_and_broadcast(
     node_id: str | None,
     q: stdlib_queue.Queue,
     cancel: threading.Event | None = None,
+    *,
+    skip_cache: bool = False,
 ) -> None:
     key = (project_id, workflow_id)
     try:
@@ -261,6 +265,7 @@ async def _run_workflow_and_broadcast(
             functools.partial(
                 run_workflow, project_id, workflow_id, reg,
                 scope=scope, item_id=item_id, node_id=node_id,
+                skip_cache=skip_cache,
                 send_event=send_event, cancel=cancel,
             ),
         )

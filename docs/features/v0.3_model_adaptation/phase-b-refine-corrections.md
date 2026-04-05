@@ -144,7 +144,7 @@ Two-layer approach: server-side conditional caching + client-side layer rebuild.
 
 **Frontend:** After each correction response, call `handle.refreshLabelLayers()`. This calls `restoreState` on only the segmentation + 3D label layer entries (not the full viewer state), causing NG to tear down and rebuild `ChunkSource` objects for those layers. NG then re-requests visible chunks — browser conditional GETs handle the rest. Image layers are untouched.
 
-**Why not URL cache-busting (`?v=N`)?** NG's zarr driver appends sub-paths to the source URL for metadata and chunk fetches. Query parameters in the base URL risk path corruption (`data.zarr?v=1/.zarray` vs `data.zarr/.zarray?v=1`). The conditional cache approach avoids URL manipulation entirely — same URL, standard HTTP caching, per-chunk efficiency via ETags.
+**Why not URL cache-busting (`?v=N`)?** NG's zarr driver appends sub-paths to the source URL for metadata and chunk fetches. Query parameters in the base URL risk path corruption (`data.zarr?v=1/.zarray` vs `data.zarr/.zarray?v=1`). The conditional cache approach avoids URL manipulation entirely — same URL, standard HTTP caching, per-chunk efficiency via ETags. Just need to make sure we remove immutability for caching (currently `ZARR_CACHE_HEADERS = {"Cache-Control": "public, max-age=3600, immutable"}`).
 
 ---
 
@@ -181,12 +181,10 @@ All `trainable_count` values are **global** (across all items/images) and count 
 
 ## Risks
 
-- **Layer refresh latency.** `refreshLabelLayers` rebuilds label `ChunkSource` objects per correction. Measure time from call to visible pixel change — must be < 500ms. Most chunks return 304 (ETag match), only edited chunks re-transfer. If `restoreState` on layer entries doesn't force a `ChunkSource` rebuild (NG may diff and skip unchanged sources), fallback: append a cache-bust fragment to the source URL string to force NG to see it as new.
 - **SVG overlay viewport sync.** When user pans/zooms in NG, the overlay contour nodes must reproject. If NG's projection parameters aren't easily extractable, fallback: hide the overlay during navigation and re-render on `navigationState.changed` settle.
 - **`mouseState.position` with overlay.** When the SVG overlay captures pointer events, NG's mousemove handler won't fire, staling `mouseState.position`. Validate the synthetic event forwarding approach early. Fallback: manual screen-to-data coordinate transform using the slice view's affine.
 - **Add tool model-assisted completion** depends on Cellpose producing useful predictions from small crops. Fallback polygon rasterization must be solid.
 - **Undo mask storage.** Remove stores RLE-compressed label masks (all slices where the label has voxels). For a label spanning 30 z-slices, ~10-50 KB. Add/Boundary Edit store only contour vertices (~1-2 KB each). For 30 corrections, total log size ~1-5 MB. Negligible. Cleared on "Done." Note: only snapshot chunks where the label actually has nonzero voxels — requires a scan but avoids storing empty slices.
-- **`labels.zarr` disk usage.** Each corrected slice stores the full label mask at that z-level. For a 512×708 int32 slice: ~1.4 MB uncompressed, ~50-300 KB with zarr's default compressor. 30 corrected slices across 5 images: ~1.5-9 MB. Negligible. Grows with rounds but stays small since only corrected slices are stored.
 - **`labels.zarr` display after improvement.** After improvement overwrites `data.zarr`, the corrections layer still shows the old corrections (different label IDs, potentially misaligned boundaries). This is expected and informative — users can compare their corrections to the improved model's output. The UX should label this layer clearly as "My corrections" to avoid confusion.
 
 ---
