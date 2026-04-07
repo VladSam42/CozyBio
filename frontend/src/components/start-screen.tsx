@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router"
 import { Dna, FolderOpen, Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
+import { useHandle } from "@/hooks/use-handle"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,6 +21,43 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { CreateWizard } from "@/components/create-wizard"
 
+function ProjectItem({
+  project,
+  onOpen,
+  onDelete,
+}: {
+  project: Project
+  onOpen: (id: string) => void
+  onDelete: (id: string) => void
+}) {
+  const open = useCallback(() => onOpen(project.id), [onOpen, project.id])
+  useHandle(`start.openProject.${project.id}`, `Open project "${project.name}"`, open)
+
+  return (
+    <div className="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted">
+      <button
+        className="flex min-w-0 flex-1 items-center gap-3"
+        data-testid={`start.openProject.${project.id}`}
+        onClick={open}
+      >
+        <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium">{project.name}</p>
+          <p className="text-xs text-muted-foreground">
+            {new Date(project.created).toLocaleDateString()}
+          </p>
+        </div>
+      </button>
+      <button
+        className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-all hover:text-red-500 group-hover:opacity-100"
+        onClick={() => onDelete(project.id)}
+      >
+        <Trash2 className="size-3.5" />
+      </button>
+    </div>
+  )
+}
+
 export function StartScreen() {
   useBackend()
   const httpOk = useConnectionStore((s) => s.httpOk)
@@ -34,6 +72,14 @@ export function StartScreen() {
       .then((p) => setProjects(p.sort((a, b) => b.created.localeCompare(a.created))))
       .catch(console.error)
   }, [httpOk])
+
+  const openProject = useCallback((id: string) => navigate(`/projects/${id}`), [navigate])
+
+  const openRecent = useCallback(() => {
+    if (projects.length) navigate(`/projects/${projects[0].id}`)
+  }, [projects, navigate])
+
+  useHandle("start.openRecent", "Open most recent project", openRecent, httpOk && projects.length > 0)
 
   if (showWizard) {
     return (
@@ -58,10 +104,9 @@ export function StartScreen() {
           variant="outline"
           size="lg"
           className="gap-2"
+          data-testid="start.openRecent"
           disabled={!httpOk || projects.length === 0}
-          onClick={() => {
-            if (projects.length) navigate(`/projects/${projects[0].id}`)
-          }}
+          onClick={openRecent}
         >
           <FolderOpen className="size-4" />
           Open Recent
@@ -85,29 +130,12 @@ export function StartScreen() {
           <ScrollArea className="max-h-56">
             <div className="flex flex-col gap-1">
               {projects.map((p) => (
-                <div
+                <ProjectItem
                   key={p.id}
-                  className="group flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted"
-                >
-                  <button
-                    className="flex min-w-0 flex-1 items-center gap-3"
-                    onClick={() => navigate(`/projects/${p.id}`)}
-                  >
-                    <FolderOpen className="size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{p.name}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {new Date(p.created).toLocaleDateString()}
-                      </p>
-                    </div>
-                  </button>
-                  <button
-                    className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-all hover:text-red-500 group-hover:opacity-100"
-                    onClick={() => setDeletingProjectId(p.id)}
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
+                  project={p}
+                  onOpen={openProject}
+                  onDelete={setDeletingProjectId}
+                />
               ))}
             </div>
           </ScrollArea>

@@ -39,3 +39,4 @@ n8n/
 
 # CozyBio runtime
 *.local
+.playwright-mcp/

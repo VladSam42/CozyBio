@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useParams, useNavigate, Link } from "react-router"
 import {
   AlertTriangle,
@@ -36,6 +36,7 @@ import { ChatPanel } from "@/components/chat-panel"
 import { NodeConfigPanel } from "@/components/node-config-panel"
 import { MasterTree } from "@/components/project-tree"
 import { SamplesPanel } from "@/components/samples-panel"
+import { useHandle } from "@/hooks/use-handle"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -250,7 +251,7 @@ export function Workspace() {
     [],
   )
 
-  const handleRun = async () => {
+  const handleRun = useCallback(async () => {
     if (!id || running) return
     try {
       if (activeWorkflowId) {
@@ -265,7 +266,20 @@ export function Workspace() {
         description: e instanceof Error ? e.message : "Unknown error",
       })
     }
-  }
+  }, [id, running, activeWorkflowId, runGraph])
+
+  const runAndWait = useCallback(async () => {
+    await handleRun()
+    if (!useGraphStore.getState().running) return
+    return new Promise<void>((resolve) => {
+      const unsub = useGraphStore.subscribe((s, prev) => {
+        if (prev.running && !s.running) { unsub(); resolve() }
+      })
+    })
+  }, [handleRun])
+
+  useHandle("workspace.run", "Run workflow", handleRun, !running && blockingErrors === 0)
+  useHandle("workspace.runAndWait", "Run workflow and wait for completion", runAndWait, !running && blockingErrors === 0)
 
   const [stopping, setStopping] = useState(false)
 
@@ -376,6 +390,7 @@ export function Workspace() {
                   size="sm"
                   variant="destructive"
                   className="h-6 gap-1.5 px-2.5 text-[11px]"
+                  data-testid="workspace.stop"
                   disabled={stopping}
                   onClick={handleStop}
                 >
@@ -388,6 +403,7 @@ export function Workspace() {
                     <Button
                       size="sm"
                       className={`h-6 gap-1.5 px-2.5 text-[11px] ${blockingErrors > 0 ? "opacity-60" : ""}`}
+                      data-testid="workspace.run"
                       onClick={handleRun}
                     >
                       {blockingErrors > 0 ? (

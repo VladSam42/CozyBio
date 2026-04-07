@@ -1,0 +1,26 @@
+---
+description: TDD test immutability — tests written as acceptance criteria must not be modified or deleted without human approval.
+alwaysApply: true
+---
+
+# Test Immutability
+
+Tests created during TDD-first development are acceptance criteria, not convenience code. They define what "done" means.
+
+## Rules
+
+1. **Never delete a failing test.** If a test fails and you can't make it pass after some debugging, stop and ask the human for evaluation. Explain what the test expects, what your code does, and why they diverge.
+2. **Never weaken a test to make it pass.** Loosening assertions, adding broad `try/except`, or replacing specific checks with `assert True` is modifying the acceptance criteria. This is forbidden.
+3. **Never skip a test.** Do not add `@pytest.mark.skip`, `pytest.skip()`, `xit`, or `.skip()` to bypass a test.
+4. **Fixing test bugs is allowed with a human approval.** If a test has a genuine bug (wrong fixture path, typo in expected value, import from renamed module), summarize the bug, propose a fix, and present it to a human for approval.
+5. **Adding tests is always allowed.** New tests for edge cases, regressions, or additional coverage are welcome at any time.
+
+## When Stuck
+
+If you've attempted a fix 2-3 times and a test still fails:
+
+1. Stop implementing.
+2. Report to the human: which test, what it expects, what your code produces, and your best hypothesis for the gap.
+3. Wait for the human to decide: adjust the test (they own the acceptance criteria), adjust the approach, or provide guidance.
+
+Do not silently drop the test or work around it.
