@@ -34,6 +34,13 @@ interface RefineState {
     itemId: string,
     objectId: number,
   ) => Promise<void>
+  addSegment: (
+    projectId: string,
+    wfId: string,
+    itemId: string,
+    sliceIndex: number,
+    polygonVertices: number[][],
+  ) => Promise<void>
   setPopoverTarget: (target: PopoverTarget | null) => void
   setSelectedSegmentId: (segmentId: number | null) => void
   clearPopover: () => void
@@ -108,18 +115,44 @@ export const useRefineStore = create<RefineState>((set, get) => ({
       type: "remove",
       object_id: objectId,
     })
+
+    const backendItems = result.corrected_items as Record<string, { total: number; trainable: number }> | undefined
+    set((s) => ({
+      trainableCount: (result.trainable_count as number) ?? s.trainableCount,
+      correctedItems: backendItems
+        ? { ...s.correctedItems, ...backendItems }
+        : {
+            ...s.correctedItems,
+            [itemId]: {
+              total: (s.correctedItems[itemId]?.total ?? 0) + 1,
+              trainable: s.correctedItems[itemId]?.trainable ?? 0,
+            },
+          },
+      popoverTarget: null,
+      selectedSegmentId:
+        s.selectedSegmentId === objectId ? null : s.selectedSegmentId,
+      lastCorrectionSeq: s.lastCorrectionSeq + 1,
+    }))
+  },
+
+  async addSegment(projectId, wfId, itemId, sliceIndex, polygonVertices) {
+    const { nodeId } = get()
+    if (!nodeId) return
+    const result = await correctRefine(projectId, wfId, nodeId, itemId, {
+      type: "add",
+      slice_index: sliceIndex,
+      polygon_vertices: polygonVertices,
+    })
     set((s) => ({
       trainableCount: (result.trainable_count as number) ?? s.trainableCount,
       correctedItems: {
         ...s.correctedItems,
         [itemId]: {
           total: (s.correctedItems[itemId]?.total ?? 0) + 1,
-          trainable: s.correctedItems[itemId]?.trainable ?? 0,
+          trainable: (s.correctedItems[itemId]?.trainable ?? 0) + 1,
         },
       },
       popoverTarget: null,
-      selectedSegmentId:
-        s.selectedSegmentId === objectId ? null : s.selectedSegmentId,
       lastCorrectionSeq: s.lastCorrectionSeq + 1,
     }))
   },

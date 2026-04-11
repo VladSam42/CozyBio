@@ -19,6 +19,7 @@ from backend.refine import (
     get_state,
     done,
     correct_remove,
+    correct_add,
     is_refine_active,
     active_sessions,
     _ensure_labels_zarr,
@@ -397,3 +398,176 @@ class TestCachePolicy:
     def test_is_refine_active_empty(self):
         active_sessions.clear()
         assert not is_refine_active("proj", "workflows/wf-1/items/sample-a/seg-1/data.zarr/0/0.0.0")
+
+
+# ---------------------------------------------------------------------------
+# Add correction
+# ---------------------------------------------------------------------------
+
+TRIANGLE = [[2.0, 2.0], [2.0, 6.0], [6.0, 4.0]]
+
+class TestAddCorrection:
+    def test_add_rasterizes_polygon(self, project):
+        """correct_add writes a new label into data.zarr at the given slice."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        result = correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+
+        data_path = _data_zarr_path(
+            project["root"], project["wf_id"], project["item_id"], project["node_id"],
+        )
+        store = zarr.storage.LocalStore(str(data_path))
+        root = zarr.open_group(store, mode="r", zarr_format=2)
+        slice_data = np.array(root["0"][0])
+
+        new_label = result["new_label_id"]
+        assert new_label > 0
+        assert np.any(slice_data == new_label), "New label should be present on target slice"
+
+        # Rasterized pixels should be inside the triangle
+        ys, xs = np.where(slice_data == new_label)
+        assert all(y >= 2 and y <= 6 for y in ys)
+        assert all(x >= 2 and x <= 6 for x in xs)
+
+    def test_add_unique_label_id(self, project):
+        """New label ID must not collide with existing labels (1 and 2 in fixture)."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        result = correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+        assert result["new_label_id"] > 2, "Must be greater than existing max label (2)"
+
+    def test_add_writes_labels_zarr(self, project):
+        """correct_add must create labels.zarr and write the full corrected slice."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        result = correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+
+        labels_path = _corrections_dir(
+            project["root"], project["wf_id"], project["node_id"], project["item_id"],
+        ) / "labels.zarr"
+        assert labels_path.exists(), "labels.zarr should be created on Add"
+
+        labels_store = zarr.storage.LocalStore(str(labels_path))
+        labels_root = zarr.open_group(labels_store, mode="r", zarr_format=2)
+        labels_slice = np.array(labels_root["0"][0])
+
+        assert np.any(labels_slice == result["new_label_id"]), \
+            "labels.zarr should contain the new label on the corrected slice"
+
+    def test_add_logs_entry(self, project):
+        """Log entry must have type=add, slice_index, new_label_id, and contour."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+
+        log_path = _corrections_dir(
+            project["root"], project["wf_id"], project["node_id"], project["item_id"],
+        ) / "log.json"
+        log = json.loads(log_path.read_text())
+
+        assert len(log) == 1
+        entry = log[0]
+        assert entry["type"] == "add"
+        assert entry["slice_index"] == 0
+        assert "new_label_id" in entry
+        assert entry["new_label_id"] > 0
+        assert "contour" in entry
+        assert entry["contour"] == TRIANGLE
+
+    def test_add_increments_trainable_count(self, project):
+        """trainable_count should increment by 1 after an Add correction."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        state_before = get_state(project["root"], project["wf_id"], project["node_id"])
+        assert state_before["trainable_count"] == 0
+
+        correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+
+        state_after = get_state(project["root"], project["wf_id"], project["node_id"])
+        assert state_after["trainable_count"] == 1
+
+    def test_add_updates_corrected_items(self, project):
+        """corrected_items should update both total and trainable counts."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+
+        state = get_state(project["root"], project["wf_id"], project["node_id"])
+        item_counts = state["corrected_items"][project["item_id"]]
+        assert item_counts["total"] == 1
+        assert item_counts["trainable"] == 1
+
+    def test_add_returns_expected_shape(self, project):
+        """Return value must contain correction_id, num_labels, trainable_count."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        result = correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+
+        assert "correction_id" in result
+        assert result["correction_id"].startswith("corr_")
+        assert "num_labels" in result
+        assert "trainable_count" in result
+        assert result["trainable_count"] == 1
+
+    def test_add_only_modifies_target_slice(self, project):
+        """Slices other than the target must remain unchanged."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+
+        data_path = _data_zarr_path(
+            project["root"], project["wf_id"], project["item_id"], project["node_id"],
+        )
+        store_before = zarr.storage.LocalStore(str(data_path))
+        root_before = zarr.open_group(store_before, mode="r", zarr_format=2)
+        slices_before = [np.array(root_before["0"][z]) for z in range(4)]
+
+        correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=2, polygon_vertices=TRIANGLE,
+        )
+
+        store_after = zarr.storage.LocalStore(str(data_path))
+        root_after = zarr.open_group(store_after, mode="r", zarr_format=2)
+        for z in [0, 1, 3]:
+            np.testing.assert_array_equal(
+                np.array(root_after["0"][z]), slices_before[z],
+                err_msg=f"Slice {z} should be unchanged",
+            )
+
+    def test_add_rejects_degenerate_polygon(self, project):
+        """A polygon with fewer than 3 vertices should be rejected."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        with pytest.raises(ValueError, match="at least 3"):
+            correct_add(
+                project["root"], project["wf_id"], project["node_id"],
+                project["item_id"], slice_index=0, polygon_vertices=[[1.0, 1.0], [2.0, 2.0]],
+            )
+
+    def test_add_consecutive_unique_ids(self, project):
+        """Two consecutive adds must produce different, non-colliding label IDs."""
+        start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
+        r1 = correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=TRIANGLE,
+        )
+        second_poly = [[4.0, 4.0], [4.0, 7.0], [7.0, 5.0]]
+        r2 = correct_add(
+            project["root"], project["wf_id"], project["node_id"],
+            project["item_id"], slice_index=0, polygon_vertices=second_poly,
+        )
+
+        assert r1["new_label_id"] != r2["new_label_id"]
+        assert r2["trainable_count"] == 2

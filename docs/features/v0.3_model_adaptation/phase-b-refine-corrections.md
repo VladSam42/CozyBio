@@ -104,16 +104,14 @@ Remove is the simplest interaction — fully NG-native, no overlay needed.
 Add requires a drawing overlay because NG has no freehand/lasso annotation.
 
 **Frontend flow:**
-1. In Edit mode, when user clicks on **empty space** (no segment under cursor — `segmentSelectionState.hasSelectedSegment === false`) and drags, show a transparent `<svg>` element absolutely positioned over the NG container. Set `pointer-events: all` on the SVG, `pointer-events: none` on NG's container — this routes drawing input to the overlay while NG continues rendering underneath.
-2. On `pointerdown` → `pointermove` → `pointerup`, capture a freehand stroke. Render as a dotted `<path>` in the SVG.
-3. **Coordinate conversion:** On each pointermove, read `viewer.mouseState.position` — NG continuously updates this Float32Array with data-space coordinates at the cursor position (driven by the GPU pick pipeline). Sample these at each event to build polygon vertices in voxel coordinates directly. No manual screen-to-data transform needed.
-4. On stroke completion, POST `{type: "add", slice_index, polygon_vertices}` to backend.
-5. Backend runs Cellpose `eval()` on cropped image region bounded by polygon (or falls back to polygon rasterization), writes new label into `data.zarr`. Writes the full corrected slice mask to `labels.zarr`. Logs `{type: "add", slice_index, new_label_id, contour: [...]}` with the final contour.
+1. In Edit mode, when user clicks on **empty space** (no segment under cursor — `segmentSelectionState.hasSelectedSegment === false`), the `onEmptyClick` callback captures the initial voxel position and mounts `RefineDrawOverlay`.
+2. The SVG overlay uses `pointer-events: none` — real mouse events pass through to NG's WebGL panels, keeping `mouseState.position` live. Drawing is captured via `window`-level `mousemove`/`mouseup` listeners.
+3. **Coordinate conversion:** On each mousemove, read `viewer.mouseState.position` (Float32Array, continuously updated by NG's GPU pick pipeline since real events reach NG). Extract x/y voxel coordinates for polygon vertices, z for slice index.
+4. On mouseup, if ≥ 3 unique voxel vertices: POST `{type: "add", slice_index, polygon_vertices}` to backend. Otherwise cancel.
+5. Backend rasterizes polygon via `skimage.draw.polygon`, writes new label into `data.zarr` + `labels.zarr`. Logs `{type: "add", slice_index, new_label_id, contour: [...]}`. Cellpose model-assisted completion deferred to a later stage.
 6. On response, call `handle.refreshLabelLayers()` to re-fetch modified chunks.
 
-**Key detail — `viewer.mouseState.position`:** This is a `Float32Array` matching the coordinate space rank (e.g., `[z, y, x]` for 3D data). The pick pipeline updates it on every mouse move while `mouseState.active === true`. When the SVG overlay captures pointer events, NG's own mousemove handler won't fire, so `mouseState.position` will be stale. **Fix:** Forward `pointermove` events to NG's container element as synthetic events (via `container.dispatchEvent(new MouseEvent(...))`), or use a dual-layer approach: set `pointer-events: none` on the overlay during moves and capture via a window-level `pointermove` listener — this lets both the overlay and NG see the events.
-
-**Alternative for coordinate conversion (if mouseState approach is unreliable):** Read the slice view's projection parameters from NG (`SliceViewPanel.navigationState` → `projectionParameters`) and compute the screen → data transform manually. The slice view uses an affine transform from viewport pixels to data coordinates.
+**Key detail — `pointer-events: none` on the overlay:** Synthetic `MouseEvent`s dispatched to NG's container do NOT update `mouseState.position` — NG's GPU pick pipeline requires real events hitting its internal panel elements. The `pointer-events: none` approach lets both NG and the window-level drawing listeners receive the same real events.
 
 ---
 
@@ -149,14 +147,14 @@ Two-layer approach: server-side conditional caching + client-side layer rebuild.
 ## Interface Contracts
 
 - `POST .../refine/{node_id}/start` → `{ threshold, corrected_items }`
-- `POST .../refine/{node_id}/items/{item_id}/correct` — `{ type, slice_index, payload }` → `{ correction_id, num_labels, trainable_count }`
+- `POST .../refine/{node_id}/items/{item_id}/correct` — `{ type, slice_index, payload }` → `{ correction_id, num_labels, trainable_count, corrected_items }`
 - `POST .../refine/{node_id}/items/{item_id}/undo` → `{ trainable_count, num_labels }`
 - `GET .../refine/{node_id}/items/{item_id}/contour?object_id=N&slice_index=Z` → `{ vertices: [[x,y],...] }`
 - `GET .../refine/{node_id}/state` → `{ active, round, threshold, corrected_items, trainable_count }`
 - `POST .../refine/{node_id}/done` → `{ ok }` (marks downstream stale, clears undo data)
 - WebSocket: `refine_correction_applied` — `{ project_id, workflow, node_id, item_id, trainable_count }`
 
-All `trainable_count` values are **global** (across all items/images) and count only Add and Boundary Edit corrections. Removes are applied but don't increment the count.
+All `trainable_count` values are **global** (across all items/images) and count only Add and Boundary Edit corrections. Removes of model-generated labels don't affect trainable_count. Removing a previously-added label (undo-add) decrements trainable_count, total, and trainable — detected by checking `log.json` for a prior `type: "add"` entry with matching `new_label_id`.
 - `ViewerHandle` gains: `refreshLabelLayers()` — rebuilds `ChunkSource` for segmentation + 3D label layers via `restoreState` on those layer entries only, triggering re-fetch of visible chunks.
 - Backend zarr endpoint: serves label chunks with `Cache-Control: no-cache` + `ETag` during active Edit (instead of `immutable`). Unchanged chunks → 304, modified chunks → new data.
 - Store: `useRefineStore` — `active`, `nodeId`, `currentItemId`, `trainableCount` (global), `threshold`, `round`, `popoverTarget: {segmentId, position} | null`, `sessionSummary`, `showCorrectionsLayer`
@@ -180,7 +178,7 @@ All `trainable_count` values are **global** (across all items/images) and count 
 ## Risks
 
 - **SVG overlay viewport sync.** When user pans/zooms in NG, the overlay contour nodes must reproject. If NG's projection parameters aren't easily extractable, fallback: hide the overlay during navigation and re-render on `navigationState.changed` settle.
-- **`mouseState.position` with overlay.** When the SVG overlay captures pointer events, NG's mousemove handler won't fire, staling `mouseState.position`. Validate the synthetic event forwarding approach early. Fallback: manual screen-to-data coordinate transform using the slice view's affine.
+- **`mouseState.position` with overlay. [Resolved]** Synthetic event forwarding does NOT work — NG's GPU pick pipeline requires real events on its internal panel elements. Resolved: SVG overlay uses `pointer-events: none`, real events pass through to NG, drawing captured via `window`-level listeners.
 - **Add tool model-assisted completion** depends on Cellpose producing useful predictions from small crops. Fallback polygon rasterization must be solid.
 - **Undo mask storage.** Remove stores RLE-compressed label masks (all slices where the label has voxels). For a label spanning 30 z-slices, ~10-50 KB. Add/Boundary Edit store only contour vertices (~1-2 KB each). For 30 corrections, total log size ~1-5 MB. Negligible. Cleared on "Done." Note: only snapshot chunks where the label actually has nonzero voxels — requires a scan but avoids storing empty slices.
 - **`labels.zarr` display after improvement.** After improvement overwrites `data.zarr`, the corrections layer still shows the old corrections (different label IDs, potentially misaligned boundaries). This is expected and informative — users can compare their corrections to the improved model's output. The UX should label this layer clearly as "My corrections" to avoid confusion.
@@ -250,19 +248,22 @@ First user-visible feature. Wires frontend to Stage 1.
 
 **Spike first:** Verify partial `restoreState` on label layers forces chunk re-fetch without resetting camera. The existing `swapLayerSources` already does full `restoreState` — study how it preserves camera and apply the same pattern.
 
-### Stage 3: Add Tool (SVG Overlay + Freehand Drawing)
+### ✅ Stage 3: Add Tool (SVG Overlay + Freehand Drawing)
 
 Introduces the HTML overlay system and coordinate conversion.
 
 **Build:**
-- SVG overlay component — absolutely positioned over NG container. `pointer-events: all` on SVG, `pointer-events: none` on NG during drawing
-- Pointer routing — click empty space + drag → overlay activates (freehand). Click segment → NG picking (Stage 2 popover)
-- Coordinate conversion — sample `viewer.mouseState.position` (Float32Array, GPU pick pipeline) at each `pointermove` for voxel-coordinate vertices. Forward synthetic `MouseEvent`s to NG container to keep `mouseState` updating while overlay captures events
-- Freehand stroke — `pointerdown` → `pointermove` → `pointerup`, render dotted `<path>` in SVG
-- Add backend — receives `{type: "add", slice_index, polygon_vertices}`, runs Cellpose `eval()` on cropped region (fallback: polygon rasterization), writes new label to `data.zarr` + `labels.zarr`, logs entry
-- Progress — Add increments trainable count (Remove doesn't)
+- SVG overlay component (`refine-draw-overlay.tsx`) — absolutely positioned over NG container with `pointer-events: none`. Real events pass through to NG, drawing captured via `window`-level listeners
+- Pointer routing — click empty space → `onEmptyClick` mounts overlay (freehand). Click segment → NG picking (Stage 2 popover)
+- Coordinate conversion — read `viewer.mouseState.position` (kept live by real events passing through overlay) at each `mousemove` for voxel-coordinate vertices
+- Freehand stroke — `mousedown` (via NG action) → `mousemove` (window) → `mouseup` (window, once), render dotted `<path>` in SVG
+- Add backend — receives `{type: "add", slice_index, polygon_vertices}`, rasterizes via `skimage.draw.polygon`, writes new label to `data.zarr` + `labels.zarr`, logs entry. Cellpose `eval()` deferred
+- Progress — Add increments trainable count. Removing an added label decrements it (undo-add detection)
+- `correct_remove` returns `corrected_items` — frontend uses authoritative backend counts
 
-**Spike first:** Validate that synthetic `MouseEvent`s dispatched to NG's container update `mouseState.position`. If not, implement the fallback: manual screen→data transform via the slice view's `projectionParameters` affine.
+**Spike result:** Synthetic `MouseEvent`s do NOT update `mouseState.position`. NG's GPU pick pipeline requires real events hitting its panel elements. Resolved by using `pointer-events: none` on SVG overlay.
+
+**Implementation log:** See [phase-b-stage3-add-tool.md](phase-b-stage3-add-tool.md).
 
 ### Stage 4: Boundary Edit Tool
 

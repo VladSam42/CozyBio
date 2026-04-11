@@ -65,6 +65,17 @@ async def correct(
             refine_mod.correct_remove,
             project_root, wf_id, node_id, item_id, req.object_id,
         )
+    elif req.type == "add":
+        if req.slice_index is None:
+            raise HTTPException(422, "slice_index required for add")
+        if req.polygon_vertices is None:
+            raise HTTPException(422, "polygon_vertices required for add")
+        if len(req.polygon_vertices) < 3:
+            raise HTTPException(422, "polygon_vertices must contain at least 3 points")
+        result = await asyncio.to_thread(
+            refine_mod.correct_add,
+            project_root, wf_id, node_id, item_id, req.slice_index, req.polygon_vertices,
+        )
     else:
         raise HTTPException(422, f"Unsupported correction type: {req.type}")
 

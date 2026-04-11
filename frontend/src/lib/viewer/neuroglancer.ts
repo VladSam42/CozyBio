@@ -17,7 +17,15 @@ import { RefCounted } from "neuroglancer/unstable/util/disposable.js";
 import { removeChildren } from "neuroglancer/unstable/util/dom.js";
 import { TrackableBoolean } from "neuroglancer/unstable/trackable_boolean.js";
 import { EventActionMap } from "neuroglancer/unstable/util/event_action_map.js";
-import type { ViewerHandle, ViewerSnapshot, PanelId, VolumeMode, LayerSpec, SegmentClickCallback } from "./types";
+import type {
+  ViewerHandle,
+  ViewerSnapshot,
+  PanelId,
+  VolumeMode,
+  LayerSpec,
+  SegmentClickCallback,
+  EmptyClickCallback,
+} from "./types";
 import { LABEL_PALETTE, PALETTE_GLSL, packRgba } from "./palette";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -482,7 +490,11 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
       }
     },
 
-    enableEditMode(onSegmentClick: SegmentClickCallback, onSegmentSelect?: (segmentId: number) => void) {
+    enableEditMode(
+      onSegmentClick: SegmentClickCallback,
+      onSegmentSelect?: (segmentId: number) => void,
+      onEmptyClick?: EmptyClickCallback,
+    ) {
       handle.disableEditMode();
       const map = new EventActionMap();
       map.set("at:mousedown0", { action: "cozy-edit-click" });
@@ -494,9 +506,13 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
         const mouseEvt = (e as CustomEvent).detail as MouseEvent | undefined;
         const ml = getSegmentationManagedLayer();
         const displaySegState = ml?.layer?.displayState?.segmentSelectionState;
-        if (!displaySegState?.hasSelectedSegment) return;
+        if (!displaySegState?.hasSelectedSegment || Number(displaySegState.selectedSegment) === 0) {
+          if (mouseEvt?.button === 0) {
+            onEmptyClick?.(mouseEvt.clientX, mouseEvt.clientY);
+          }
+          return;
+        }
         const id = Number(displaySegState.selectedSegment);
-        if (id === 0) return;
         if (mouseEvt?.button === 2) {
           onSegmentSelect?.(id);
           onSegmentClick(id, mouseEvt.clientX, mouseEvt.clientY);
@@ -541,6 +557,15 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
           colorMap.set(key, packRgba(c.r, c.g, c.b, 0xff));
         }
       }, ms);
+    },
+
+    getMouseVoxelPosition() {
+      const position = (viewer as any).mouseState?.position as Float32Array | undefined;
+      return position ? Array.from(position) : null;
+    },
+
+    getNgContainer() {
+      return target;
     },
 
     showScreenshotDialog() {

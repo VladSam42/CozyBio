@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import zarr
+from skimage.draw import polygon as draw_polygon
 
 from backend.storage import atomic_write_json
 
@@ -353,6 +354,12 @@ def correct_remove(
     state_path = _refine_dir(project_root, wf_id, node_id) / "state.json"
     state = _read_state(state_path)
 
+    is_undo_add = any(
+        e.get("type") == "add" and e.get("new_label_id") == object_id
+        for e in log
+    )
+
+
     if mask_rle:
         correction_id = f"corr_{len(log):04d}"
         entry: dict[str, Any] = {
@@ -365,17 +372,101 @@ def correct_remove(
 
         corrected = state.get("corrected_items", {})
         item_counts = corrected.get(item_id, {"total": 0, "trainable": 0})
-        item_counts["total"] = item_counts.get("total", 0) + 1
+
+        if is_undo_add:
+            state["trainable_count"] = max(state.get("trainable_count", 0) - 1, 0)
+            item_counts["total"] = max(item_counts.get("total", 0) - 1, 0)
+            item_counts["trainable"] = max(item_counts.get("trainable", 0) - 1, 0)
+        else:
+            item_counts["total"] = item_counts.get("total", 0) + 1
+
         corrected[item_id] = item_counts
         state["corrected_items"] = corrected
         _write_state(state_path, state)
     else:
         correction_id = None
 
+
     return {
         "correction_id": correction_id,
         "num_labels": num_labels,
         "trainable_count": state.get("trainable_count", 0),
+        "corrected_items": state.get("corrected_items", {}),
+    }
+
+
+def correct_add(
+    project_root: Path,
+    wf_id: str,
+    node_id: str,
+    item_id: str,
+    slice_index: int,
+    polygon_vertices: list[list[float]],
+) -> dict[str, Any]:
+    """Add a new label by rasterizing a polygon into data.zarr."""
+    if len(polygon_vertices) < 3:
+        raise ValueError("polygon_vertices must contain at least 3 points")
+
+    data_path = _data_zarr_path(project_root, wf_id, item_id, node_id)
+    data_store = zarr.storage.LocalStore(str(data_path))
+    data_root = zarr.open_group(data_store, mode="r+", zarr_format=2)
+    data_arr = data_root["0"]
+
+    corr_dir = _corrections_dir(project_root, wf_id, node_id, item_id)
+    corr_dir.mkdir(parents=True, exist_ok=True)
+    log_path = corr_dir / "log.json"
+    log = _read_log(log_path)
+
+    base_num_labels = _get_num_labels(project_root, wf_id, item_id, node_id)
+    prior_adds = sum(1 for entry in log if entry.get("type") == "add")
+    new_label_id = base_num_labels + prior_adds + 1
+
+    slice_data = np.array(data_arr[slice_index])
+    xs = np.array([point[0] for point in polygon_vertices], dtype=float)
+    ys = np.array([point[1] for point in polygon_vertices], dtype=float)
+    rr, cc = draw_polygon(ys, xs, shape=slice_data.shape)
+    slice_data[rr, cc] = new_label_id
+    data_arr[slice_index] = slice_data
+
+    labels_zarr_path = corr_dir / "labels.zarr"
+    labels_arr = _ensure_labels_zarr(data_path, labels_zarr_path)
+    labels_arr[slice_index] = slice_data
+
+    correction_id = f"corr_{len(log):04d}"
+    entry: dict[str, Any] = {
+        "id": correction_id,
+        "type": "add",
+        "slice_index": slice_index,
+        "new_label_id": new_label_id,
+        "contour": polygon_vertices,
+    }
+    _append_log(log_path, entry)
+
+    state_path = _refine_dir(project_root, wf_id, node_id) / "state.json"
+    state = _read_state(state_path)
+    state["trainable_count"] = state.get("trainable_count", 0) + 1
+
+    corrected = state.get("corrected_items", {})
+    item_counts = corrected.get(item_id, {"total": 0, "trainable": 0})
+    item_counts["total"] = item_counts.get("total", 0) + 1
+    item_counts["trainable"] = item_counts.get("trainable", 0) + 1
+    corrected[item_id] = item_counts
+    state["corrected_items"] = corrected
+    _write_state(state_path, state)
+
+    from backend import workflow as wf_mod
+    status = wf_mod.read_item_status(project_root, wf_id, item_id)
+    cell = status.get(node_id, {})
+    output_meta = dict(cell.get("output_meta") or {})
+    output_meta["num_labels"] = max(base_num_labels, new_label_id)
+    cell["output_meta"] = output_meta
+    wf_mod.write_item_cell(project_root, wf_id, item_id, node_id, cell)
+
+    return {
+        "correction_id": correction_id,
+        "new_label_id": new_label_id,
+        "num_labels": max(base_num_labels, new_label_id),
+        "trainable_count": state["trainable_count"],
     }
 
 

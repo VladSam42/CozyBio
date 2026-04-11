@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { Box, Camera, Eye, Layers, Loader2, Microscope, Pause, Pencil, Play, SunMedium } from "lucide-react";
 import { useViewerStore, type ViewSpec } from "@/stores/viewer";
 import { useRefineStore } from "@/stores/refine";
@@ -14,6 +14,7 @@ import { Slider } from "@/components/ui/slider";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { RefinePopover } from "@/components/refine-popover";
+import { RefineDrawOverlay, type DrawStart } from "@/components/refine-draw-overlay";
 
 // ---------------------------------------------------------------------------
 // Panel toggle bar
@@ -188,6 +189,7 @@ export function ExplorerView() {
   const handleRef = useRef<ViewerHandle | null>(null);
   const viewerCreatedRef = useRef(false);
   const prevSpecRef = useRef<ViewSpec | null>(null);
+  const [drawStart, setDrawStart] = useState<DrawStart | null>(null);
 
   const meta = viewSpec?.meta;
   const isActive = !!(viewSpec && viewSpec.layers.length > 0);
@@ -379,6 +381,7 @@ export function ExplorerView() {
   const handleToggleEdit = useCallback(async () => {
     if (!projectId || !activeWorkflowId) return;
     if (refineActive) {
+      setDrawStart(null);
       await useRefineStore.getState().done(projectId, activeWorkflowId);
     } else {
       if (!selectedCell) return;
@@ -396,6 +399,48 @@ export function ExplorerView() {
   }, []);
 
   useHandle("viewer.refreshLabelLayers", "Refresh label layers", handleRefreshLabels, hasLabels);
+
+  const commitAddSegment = useCallback(async (sliceIndex: number, polygonVertices: number[][]) => {
+
+    if (!projectId || !activeWorkflowId || !selectedCell) return;
+    await useRefineStore.getState().addSegment(
+      projectId,
+      activeWorkflowId,
+      selectedCell.itemId,
+      sliceIndex,
+      polygonVertices,
+    );
+  }, [projectId, activeWorkflowId, selectedCell]);
+
+  const handleAddSegment = useCallback(async (
+    payload?: { sliceIndex?: number; polygonVertices?: number[][] },
+  ) => {
+    if (typeof payload?.sliceIndex !== "number" || !Array.isArray(payload.polygonVertices)) {
+      throw new Error("refine.addSegment requires { sliceIndex, polygonVertices }");
+    }
+    await commitAddSegment(payload.sliceIndex, payload.polygonVertices);
+  }, [commitAddSegment]);
+
+  useHandle(
+    "refine.addSegment",
+    "Add segment from polygon vertices",
+    handleAddSegment,
+    refineActive && !!projectId && !!activeWorkflowId && !!selectedCell,
+  );
+
+  const handleGetMouseVoxelPosition = useCallback(() => {
+    return handleRef.current?.getMouseVoxelPosition() ?? null;
+  }, []);
+
+  useHandle(
+    "viewer.getMouseVoxelPosition",
+    "Read current mouse voxel position",
+    handleGetMouseVoxelPosition,
+    isActive,
+  );
+
+  const getViewerHandle = useCallback(() => handleRef.current, []);
+  const getNgContainer = useCallback(() => handleRef.current?.getNgContainer() ?? null, []);
 
   // Enable/disable NG edit-mode click handler
   useEffect(() => {
@@ -416,6 +461,23 @@ export function ExplorerView() {
         (segmentId) => {
           h.selectSegment(segmentId);
           useRefineStore.getState().setSelectedSegmentId(segmentId);
+        },
+        (x, y) => {
+          const container = outerRef.current;
+          const voxelPosition = h.getMouseVoxelPosition();
+          const itemId = useRefineStore.getState().currentItemId;
+
+          if (!container || !voxelPosition || !itemId) return;
+          const rect = container.getBoundingClientRect();
+          h.selectSegment(null);
+          useRefineStore.getState().clearPopover();
+          useRefineStore.getState().setSelectedSegmentId(null);
+          setDrawStart({
+            itemId,
+            x: x - rect.left,
+            y: y - rect.top,
+            voxelPosition,
+          });
         },
       );
     } else {
@@ -440,6 +502,16 @@ export function ExplorerView() {
     }
   }, [refineActive, selectedCell]);
 
+  const handleDrawCancel = useCallback(() => {
+    setDrawStart(null);
+  }, []);
+
+  const handleStrokeComplete = useCallback(async (sliceIndex: number, polygonVertices: number[][]) => {
+
+    setDrawStart(null);
+    await commitAddSegment(sliceIndex, polygonVertices);
+  }, [commitAddSegment]);
+
   // Keyboard shortcuts for edit mode
   useEffect(() => {
     if (!refineActive) return;
@@ -456,7 +528,9 @@ export function ExplorerView() {
         }
       } else if (e.key === "Escape") {
         e.preventDefault();
-        if (rs.popoverTarget) {
+        if (drawStart) {
+          setDrawStart(null);
+        } else if (rs.popoverTarget) {
           rs.clearPopover();
         } else if (projectId && activeWorkflowId) {
           rs.done(projectId, activeWorkflowId);
@@ -465,7 +539,7 @@ export function ExplorerView() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [refineActive, projectId, activeWorkflowId, selectedCell]);
+  }, [drawStart, refineActive, projectId, activeWorkflowId, selectedCell]);
 
   return (
     <div className="relative flex h-full flex-col">
@@ -564,7 +638,16 @@ export function ExplorerView() {
 
       {/* Neuroglancer canvas + popover overlay */}
       <div className="relative min-h-0 flex-1">
-        <div ref={outerRef} className={isActive ? "absolute inset-0 overflow-hidden" : "hidden"} />
+        <div ref={outerRef} className={isActive ? `absolute inset-0 overflow-hidden${drawStart ? " [&_*]:!cursor-crosshair !cursor-crosshair" : ""}` : "hidden"} />
+        {refineActive && drawStart && drawStart.itemId === selectedCell?.itemId && (
+          <RefineDrawOverlay
+            start={drawStart}
+            getViewerHandle={getViewerHandle}
+            axes={meta?.axes ?? []}
+            onStrokeComplete={handleStrokeComplete}
+            onCancel={handleDrawCancel}
+          />
+        )}
         {refineActive && popoverTarget && (
           <RefinePopover
             target={popoverTarget}

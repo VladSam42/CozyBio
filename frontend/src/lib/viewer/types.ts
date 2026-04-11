@@ -14,6 +14,11 @@ export type SegmentClickCallback = (
   screenY: number,
 ) => void;
 
+export type EmptyClickCallback = (
+  screenX: number,
+  screenY: number,
+) => void;
+
 export interface ViewerHandle {
   setSource(zarrUrl: string, spatialAxes?: string[]): void;
 
@@ -45,13 +50,23 @@ export interface ViewerHandle {
   refreshLabelLayers(): void;
 
   /** Inject a high-priority click handler on slice views that reads the segment under cursor. */
-  enableEditMode(onSegmentClick: SegmentClickCallback, onSegmentSelect?: (segmentId: number) => void): void;
+  enableEditMode(
+    onSegmentClick: SegmentClickCallback,
+    onSegmentSelect?: (segmentId: number) => void,
+    onEmptyClick?: EmptyClickCallback,
+  ): void;
 
   /** Remove the edit-mode click handler. */
   disableEditMode(): void;
 
   /** Flash a segment with a temporary color (e.g. red on remove). Restores after `ms`. */
   flashSegment(segmentId: number, r: number, g: number, b: number, ms?: number): void;
+
+  /** Read the current NG mouse voxel position in coordinate-space order. */
+  getMouseVoxelPosition(): number[] | null;
+
+  /** Access the DOM element passed to Neuroglancer as the target container. */
+  getNgContainer(): HTMLElement | null;
 
   showScreenshotDialog(): void;
   captureCanvas(): Promise<Blob | null>;
