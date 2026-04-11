@@ -12,6 +12,7 @@ if (import.meta.env.DEV) {
     import("@/stores/workflow").then((m) => registerStore("workflow", m.useWorkflowStore.getState))
     import("@/stores/viewer").then((m) => registerStore("viewer", m.useViewerStore.getState))
     import("@/stores/diagnostics").then((m) => registerStore("diagnostics", m.useDiagnosticsStore.getState))
+    import("@/stores/refine").then((m) => registerStore("refine", m.useRefineStore.getState))
   })
 }
 

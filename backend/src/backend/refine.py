@@ -320,6 +320,7 @@ def correct_remove(
 
     nz = data_arr.shape[0]
     mask_rle: dict[str, str] = {}
+    mutated_slices: list[int] = []
 
     corr_dir = _corrections_dir(project_root, wf_id, node_id, item_id)
     corr_dir.mkdir(parents=True, exist_ok=True)
@@ -339,6 +340,7 @@ def correct_remove(
         mask_rle[str(z)] = rle_encode(hit)
         slice_data[hit] = 0
         data_arr[z] = slice_data
+        mutated_slices.append(z)
 
         if z in trainable_z:
             if labels_arr is None:
@@ -348,25 +350,27 @@ def correct_remove(
     # Read num_labels from status.json output_meta (avoids full-volume scan)
     num_labels = _get_num_labels(project_root, wf_id, item_id, node_id)
 
-    # Build log entry
-    correction_id = f"corr_{len(log):04d}"
-    entry: dict[str, Any] = {
-        "id": correction_id,
-        "type": "remove",
-        "object_id": object_id,
-        "mask_rle": mask_rle,
-    }
-    _append_log(log_path, entry)
-
-    # Update state
     state_path = _refine_dir(project_root, wf_id, node_id) / "state.json"
     state = _read_state(state_path)
-    corrected = state.get("corrected_items", {})
-    item_counts = corrected.get(item_id, {"total": 0, "trainable": 0})
-    item_counts["total"] = item_counts.get("total", 0) + 1
-    corrected[item_id] = item_counts
-    state["corrected_items"] = corrected
-    _write_state(state_path, state)
+
+    if mask_rle:
+        correction_id = f"corr_{len(log):04d}"
+        entry: dict[str, Any] = {
+            "id": correction_id,
+            "type": "remove",
+            "object_id": object_id,
+            "mask_rle": mask_rle,
+        }
+        _append_log(log_path, entry)
+
+        corrected = state.get("corrected_items", {})
+        item_counts = corrected.get(item_id, {"total": 0, "trainable": 0})
+        item_counts["total"] = item_counts.get("total", 0) + 1
+        corrected[item_id] = item_counts
+        state["corrected_items"] = corrected
+        _write_state(state_path, state)
+    else:
+        correction_id = None
 
     return {
         "correction_id": correction_id,

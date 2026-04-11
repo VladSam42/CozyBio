@@ -720,3 +720,45 @@ export function getItemCsvUrl(
 ): string {
   return `/api/projects/${projectId}/workflows/${workflowId}/items/${itemId}/${nodeId}/measurements.csv`
 }
+
+// ---------------------------------------------------------------------------
+// Refine (Edit mode)
+// ---------------------------------------------------------------------------
+
+const refineBase = (projectId: string, wfId: string) =>
+  `/api/projects/${projectId}/workflows/${wfId}/refine`
+
+export async function startRefine(
+  projectId: string, wfId: string, nodeId: string,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`${refineBase(projectId, wfId)}/${nodeId}/start`, { method: "POST" })
+  if (!res.ok) throw new Error("Failed to start refine session")
+  return res.json()
+}
+
+export async function doneRefine(
+  projectId: string, wfId: string, nodeId: string,
+): Promise<void> {
+  const res = await fetch(`${refineBase(projectId, wfId)}/${nodeId}/done`, { method: "POST" })
+  if (!res.ok) throw new Error("Failed to end refine session")
+}
+
+export async function correctRefine(
+  projectId: string, wfId: string, nodeId: string, itemId: string,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(
+    `${refineBase(projectId, wfId)}/${nodeId}/items/${itemId}/correct`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) },
+  )
+  if (!res.ok) throw new Error("Correction failed")
+  return res.json()
+}
+
+export async function getRefineState(
+  projectId: string, wfId: string, nodeId: string,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`${refineBase(projectId, wfId)}/${nodeId}/state`)
+  if (!res.ok) throw new Error("Failed to fetch refine state")
+  return res.json()
+}

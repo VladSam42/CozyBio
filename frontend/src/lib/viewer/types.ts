@@ -8,6 +8,12 @@ export interface LayerSpec {
   type: "image" | "labels";
 }
 
+export type SegmentClickCallback = (
+  segmentId: number,
+  screenX: number,
+  screenY: number,
+) => void;
+
 export interface ViewerHandle {
   setSource(zarrUrl: string, spatialAxes?: string[]): void;
 
@@ -34,6 +40,18 @@ export interface ViewerHandle {
   setLabelOpacity(opacity: number): void;
   setLabelColors(numLabels: number): void;
   selectSegment(segmentId: number | null): void;
+
+  /** Force NG to re-fetch visible label layer chunks (after in-place data.zarr edit). */
+  refreshLabelLayers(): void;
+
+  /** Inject a high-priority click handler on slice views that reads the segment under cursor. */
+  enableEditMode(onSegmentClick: SegmentClickCallback, onSegmentSelect?: (segmentId: number) => void): void;
+
+  /** Remove the edit-mode click handler. */
+  disableEditMode(): void;
+
+  /** Flash a segment with a temporary color (e.g. red on remove). Restores after `ms`. */
+  flashSegment(segmentId: number, r: number, g: number, b: number, ms?: number): void;
 
   showScreenshotDialog(): void;
   captureCanvas(): Promise<Blob | null>;

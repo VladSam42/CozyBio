@@ -1,2 +1,2 @@
-export type { ViewerHandle, PanelId, ViewerSnapshot, VolumeMode, LayerSpec } from "./types"
+export type { ViewerHandle, PanelId, ViewerSnapshot, VolumeMode, LayerSpec, SegmentClickCallback } from "./types"
 export { createNeuroglancerViewer as createViewer } from "./neuroglancer"

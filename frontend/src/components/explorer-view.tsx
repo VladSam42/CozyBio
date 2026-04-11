@@ -1,13 +1,19 @@
 import { useEffect, useRef, useCallback } from "react";
-import { Box, Camera, Eye, Layers, Loader2, Microscope, Pause, Play, SunMedium } from "lucide-react";
+import { Box, Camera, Eye, Layers, Loader2, Microscope, Pause, Pencil, Play, SunMedium } from "lucide-react";
 import { useViewerStore, type ViewSpec } from "@/stores/viewer";
+import { useRefineStore } from "@/stores/refine";
+import { useWorkflowStore } from "@/stores/workflow";
+import { useGraphStore } from "@/stores/graph";
+import { useProjectStore } from "@/stores/project";
 import { createViewer, type ViewerHandle, type PanelId, type LayerSpec } from "@/lib/viewer";
 import { canSwapSpec } from "@/lib/view-spec";
 import { dtypeRange } from "@/lib/dtype";
+import { useHandle } from "@/hooks/use-handle";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { RefinePopover } from "@/components/refine-popover";
 
 // ---------------------------------------------------------------------------
 // Panel toggle bar
@@ -341,6 +347,126 @@ export function ExplorerView() {
   const tIdx = meta?.axes.indexOf("t") ?? -1;
   const tMax = tIdx >= 0 ? meta!.shape[tIdx] - 1 : 0;
 
+  // ---------------------------------------------------------------------------
+  // Refine (Edit mode)
+  // ---------------------------------------------------------------------------
+
+  const refineActive = useRefineStore((s) => s.active);
+  const refineNodeId = useRefineStore((s) => s.nodeId);
+  const popoverTarget = useRefineStore((s) => s.popoverTarget);
+  const lastCorrectionSeq = useRefineStore((s) => s.lastCorrectionSeq);
+
+  const selectedCell = useWorkflowStore((s) => s.selectedCell);
+  const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId);
+  const projectId = useProjectStore((s) => s.currentProject?.id);
+  const nodeInstances = useGraphStore((s) => s.nodeInstances);
+
+  const selectedNodeType = selectedCell
+    ? nodeInstances[selectedCell.nodeId]?.type
+    : null;
+  const wfState = useWorkflowStore((s) => s.state);
+  const selectedCellStatus = selectedCell && wfState
+    ? wfState.items.find((i) => i.id === selectedCell.itemId)
+        ?.cells[selectedCell.nodeId]?.status
+    : null;
+
+  const canEnterEditMode =
+    !refineActive &&
+    hasLabels &&
+    selectedNodeType === "Segment3D" &&
+    (selectedCellStatus === "complete" || selectedCellStatus === "cached");
+
+  const handleToggleEdit = useCallback(async () => {
+    if (!projectId || !activeWorkflowId) return;
+    if (refineActive) {
+      await useRefineStore.getState().done(projectId, activeWorkflowId);
+    } else {
+      if (!selectedCell) return;
+      await useRefineStore.getState().start(
+        projectId, activeWorkflowId, selectedCell.nodeId,
+      );
+      useRefineStore.getState().setCurrentItemId(selectedCell.itemId);
+    }
+  }, [projectId, activeWorkflowId, selectedCell, refineActive]);
+
+  useHandle("refine.start", "Enter edit mode", handleToggleEdit, canEnterEditMode || refineActive);
+
+  const handleRefreshLabels = useCallback(() => {
+    handleRef.current?.refreshLabelLayers();
+  }, []);
+
+  useHandle("viewer.refreshLabelLayers", "Refresh label layers", handleRefreshLabels, hasLabels);
+
+  // Enable/disable NG edit-mode click handler
+  useEffect(() => {
+    const h = handleRef.current;
+    if (!h) return;
+    if (refineActive) {
+      h.enableEditMode(
+        (segmentId, x, y) => {
+          const container = outerRef.current;
+          if (!container) return;
+          const rect = container.getBoundingClientRect();
+          useRefineStore.getState().setPopoverTarget({
+            segmentId,
+            x: x - rect.left,
+            y: y - rect.top,
+          });
+        },
+        (segmentId) => {
+          h.selectSegment(segmentId);
+          useRefineStore.getState().setSelectedSegmentId(segmentId);
+        },
+      );
+    } else {
+      h.disableEditMode();
+    }
+    return () => h.disableEditMode();
+  }, [refineActive]);
+
+  // Refresh label layers after each correction
+  const prevSeqRef = useRef(0);
+  useEffect(() => {
+    if (lastCorrectionSeq > prevSeqRef.current) {
+      prevSeqRef.current = lastCorrectionSeq;
+      handleRef.current?.refreshLabelLayers();
+    }
+  }, [lastCorrectionSeq]);
+
+  // Track current item for refine store when cell selection changes
+  useEffect(() => {
+    if (refineActive && selectedCell) {
+      useRefineStore.getState().setCurrentItemId(selectedCell.itemId);
+    }
+  }, [refineActive, selectedCell]);
+
+  // Keyboard shortcuts for edit mode
+  useEffect(() => {
+    if (!refineActive) return;
+    const isInput = (el: EventTarget | null) =>
+      el instanceof HTMLElement && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isInput(e.target)) return;
+      const rs = useRefineStore.getState();
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (rs.popoverTarget && projectId && activeWorkflowId && selectedCell) {
+          e.preventDefault();
+          handleRef.current?.flashSegment(rs.popoverTarget.segmentId, 255, 60, 60);
+          rs.removeSegment(projectId, activeWorkflowId, selectedCell.itemId, rs.popoverTarget.segmentId);
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (rs.popoverTarget) {
+          rs.clearPopover();
+        } else if (projectId && activeWorkflowId) {
+          rs.done(projectId, activeWorkflowId);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [refineActive, projectId, activeWorkflowId, selectedCell]);
+
   return (
     <div className="relative flex h-full flex-col">
       {/* Toolbar */}
@@ -348,6 +474,26 @@ export function ExplorerView() {
         <div className="flex shrink-0 items-center justify-between border-b px-2 py-1">
           <PanelToggleBar activePanels={activePanels} hasZ={hasZ} onToggle={togglePanel} />
           <div className="flex items-center gap-0.5">
+            {/* Edit mode pencil icon */}
+            {hasLabels && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className={`size-7 ${refineActive && refineNodeId === selectedCell?.nodeId ? "text-amber-500" : ""}`}
+                    data-testid="explorer.editMode"
+                    disabled={!canEnterEditMode && !refineActive}
+                    onClick={handleToggleEdit}
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {refineActive ? "Exit edit mode" : "Enter edit mode"}
+                </TooltipContent>
+              </Tooltip>
+            )}
             {hasZ && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -416,9 +562,22 @@ export function ExplorerView() {
         </div>
       )}
 
-      {/* Neuroglancer canvas */}
+      {/* Neuroglancer canvas + popover overlay */}
       <div className="relative min-h-0 flex-1">
         <div ref={outerRef} className={isActive ? "absolute inset-0 overflow-hidden" : "hidden"} />
+        {refineActive && popoverTarget && (
+          <RefinePopover
+            target={popoverTarget}
+            onRemove={async () => {
+              if (!projectId || !activeWorkflowId || !selectedCell) return;
+              handleRef.current?.flashSegment(popoverTarget.segmentId, 255, 60, 60);
+              await useRefineStore.getState().removeSegment(
+                projectId, activeWorkflowId, selectedCell.itemId, popoverTarget.segmentId,
+              );
+            }}
+            onDismiss={() => useRefineStore.getState().clearPopover()}
+          />
+        )}
         {loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
             <Loader2 className="size-8 animate-spin opacity-40" />

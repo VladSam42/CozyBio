@@ -137,8 +137,12 @@ State inspection is limited without console — rely on visible UI indicators (s
 |-----------|-------|-----------|---------|
 | `start.openRecent` | Open most recent project | `start-screen.tsx` | Open Recent button |
 | `start.openProject.{id}` | Open project "{name}" | `start-screen.tsx` | Project list item |
-| `workspace.run` | Run workflow | `workspace.tsx` | Run button |
+| `workspace.run` | Run workflow | `workspace.tsx` | Run button (disabled during refine) |
 | `workspace.runAndWait` | Run and wait for completion | `workspace.tsx` | (no DOM element — programmatic only) |
+| `refine.start` | Enter edit mode | `explorer-view.tsx` | Pencil icon button |
+| `refine.done` | Exit edit mode | `refine-edit-section.tsx` | Done button |
+| `refine.removeSegment` | Remove segment N | `refine-popover.tsx` | Remove button in popover |
+| `viewer.refreshLabelLayers` | Refresh label layers | `explorer-view.tsx` | (no DOM element — programmatic only) |
 
 Update this table as you add new handles.
 

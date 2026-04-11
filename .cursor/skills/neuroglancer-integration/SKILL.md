@@ -76,6 +76,7 @@ viewer.state.restoreState({
 
 - Source prefix must be `zarr2://` for Zarr v2
 - `restoreState` is destructive — replaces entire state, cancels in-flight chunk fetches
+- `restoreState` with the same URLs will **not** re-fetch data (see "Chunk Caching" section)
 - `viewer.state.toJSON()` serializes current state
 
 ### Layout Strings
@@ -155,6 +156,44 @@ When display dims are [t,z,y] with time scale >> spatial scale, the auto-zoom ca
 
 The `VolumeRenderingRenderLayer` computes its chunk sources from `displayDimensionRenderInfo` at attach time. If it attached with wrong display dims [t,z,y], correcting dims to [z,y,x] does NOT trigger source recomputation. Toggling the mode OFF→MAX forces `registerNested` to dispose and re-add the render layer, triggering a fresh `attach()` with correct dims.
 
+## Chunk Caching & Cache Invalidation
+
+### Internal Architecture
+
+Neuroglancer's `ChunkManager` owns a `StringMemoize` (`memoize` property) that globally caches `ChunkSource` instances by a key derived from URL + options. When a layer is created, the `ChunkManager` checks `memoize.map` for an existing source with the same key. If found, it reuses the cached `ChunkSource` — it does **not** re-fetch data.
+
+Key consequence: **`restoreState()` with the same layer URL does not trigger data re-download.** Even a two-phase `restoreState` (remove layers then re-add) fails because the memoize cache still holds the old `ChunkSource` objects.
+
+### Forcing Data Re-fetch (invalidateCache)
+
+To force Neuroglancer to re-download chunks (e.g. after the backend mutates a Zarr volume), iterate over the `ChunkManager`'s memoize map and call `invalidateCache()` on each cached source:
+
+```typescript
+const cm = viewer.chunkManager;
+const memoizeMap = (cm.memoize as any).map as Map<string, any> | undefined;
+if (!memoizeMap) return;
+for (const source of memoizeMap.values()) {
+  if (typeof source?.invalidateCache === "function") {
+    source.invalidateCache();
+  }
+}
+```
+
+`invalidateCache()` sends an RPC to the chunk worker to re-queue all chunks for that source. Combined with `Cache-Control: no-cache` on the backend's Zarr serving endpoint, this ensures the viewer fetches the updated data from disk.
+
+### What Does NOT Work
+
+- `viewer.state.restoreState(viewer.state.toJSON())` — no-op; identical state JSON means nothing changes internally
+- Iterating `managedLayer.layer.renderLayers` to find `ChunkSource` objects — the `getSources()` method requires internal NG options not available externally
+- Two-phase `restoreState` (remove layers, re-add) — `StringMemoize` still holds cached sources, so recreated layers reuse stale data
+
+### Backend Requirements for Live Updates
+
+When serving Zarr chunks during an active edit/refine session, the backend must:
+1. Set `Cache-Control: no-cache` to prevent HTTP-level caching
+2. Use `ETag` headers based on file mtime+size so the browser knows when data changed
+3. Support conditional `If-None-Match` requests (return 304 when unchanged, fresh data when changed)
+
 ## Programmatic Viewer Control
 
 ### Position
@@ -202,3 +241,4 @@ See [references/ome-zarr-metadata.md](references/ome-zarr-metadata.md).
 7. **4D: volume rendering shows nothing** — Render layer sources stale. Toggle volumeRenderingMode OFF→ON.
 8. **Panels disappear on toggle** — Custom object layout passed to `layout.restoreState()`. Only use string layouts.
 9. **Slider lag (4D)** — Each time position change loads all spatial chunks for volume rendering. Debounce NG position updates; update UI state immediately.
+10. **Stale data after backend mutation** — `ChunkManager.memoize` caches `ChunkSource` by URL. `restoreState` won't help. Use the `invalidateCache` pattern from "Chunk Caching & Cache Invalidation" above.

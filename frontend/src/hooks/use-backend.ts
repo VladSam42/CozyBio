@@ -4,6 +4,7 @@ import { useConnectionStore } from "@/stores/connection"
 import { useGraphStore } from "@/stores/graph"
 import { useWorkflowStore } from "@/stores/workflow"
 import { useProjectStore } from "@/stores/project"
+import { useRefineStore } from "@/stores/refine"
 
 const HEALTH_INTERVAL = 5_000
 const WS_RECONNECT_BASE = 1_000
@@ -48,7 +49,9 @@ export function useBackend() {
           const data = JSON.parse(event.data)
 
           // Route workflow-scoped events to workflow store, others to graph store
-          if (data.workflow) {
+          if (data.type === "refine_correction_applied") {
+            useRefineStore.getState().handleWsEvent(data)
+          } else if (data.workflow) {
             useWorkflowStore.getState().handleWsEvent(data)
           } else if (
             ["node_queued", "node_executing", "node_cached", "node_executed", "node_progress", "execution_error", "execution_complete", "workflow_cancelled"].includes(data.type)

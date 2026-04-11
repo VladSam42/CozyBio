@@ -16,7 +16,8 @@ import { PerspectivePanel } from "neuroglancer/unstable/perspective_view/panel.j
 import { RefCounted } from "neuroglancer/unstable/util/disposable.js";
 import { removeChildren } from "neuroglancer/unstable/util/dom.js";
 import { TrackableBoolean } from "neuroglancer/unstable/trackable_boolean.js";
-import type { ViewerHandle, ViewerSnapshot, PanelId, VolumeMode, LayerSpec } from "./types";
+import { EventActionMap } from "neuroglancer/unstable/util/event_action_map.js";
+import type { ViewerHandle, ViewerSnapshot, PanelId, VolumeMode, LayerSpec, SegmentClickCallback } from "./types";
 import { LABEL_PALETTE, PALETTE_GLSL, packRgba } from "./palette";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -195,6 +196,9 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
 
   let positionCallback: ((pos: Record<string, number>) => void) | null = null;
   let rafPending = false;
+  let editEventMap: any = null;
+  let editActionListener: ((e: Event) => void) | null = null;
+  let editContextMenuBlocker: ((e: Event) => void) | null = null;
 
   function readPosition(): Record<string, number> {
     const cs = viewer.coordinateSpace?.value;
@@ -466,6 +470,79 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
       }
     },
 
+    refreshLabelLayers() {
+      const cm = viewer.chunkManager;
+      if (!cm) return;
+      const memoizeMap = (cm.memoize as any).map as Map<string, any> | undefined;
+      if (!memoizeMap) return;
+      for (const source of memoizeMap.values()) {
+        if (typeof source?.invalidateCache === "function") {
+          source.invalidateCache();
+        }
+      }
+    },
+
+    enableEditMode(onSegmentClick: SegmentClickCallback, onSegmentSelect?: (segmentId: number) => void) {
+      handle.disableEditMode();
+      const map = new EventActionMap();
+      map.set("at:mousedown0", { action: "cozy-edit-click" });
+      map.set("at:mousedown2", { action: "cozy-edit-click" });
+      editEventMap = map;
+      viewer.inputEventBindings.sliceView.addParent(map, Number.POSITIVE_INFINITY);
+
+      editActionListener = (e: Event) => {
+        const mouseEvt = (e as CustomEvent).detail as MouseEvent | undefined;
+        const ml = getSegmentationManagedLayer();
+        const displaySegState = ml?.layer?.displayState?.segmentSelectionState;
+        if (!displaySegState?.hasSelectedSegment) return;
+        const id = Number(displaySegState.selectedSegment);
+        if (id === 0) return;
+        if (mouseEvt?.button === 2) {
+          onSegmentSelect?.(id);
+          onSegmentClick(id, mouseEvt.clientX, mouseEvt.clientY);
+        } else {
+          onSegmentSelect?.(id);
+        }
+      };
+      target.addEventListener("action:cozy-edit-click", editActionListener);
+
+      editContextMenuBlocker = (e: Event) => e.preventDefault();
+      target.addEventListener("contextmenu", editContextMenuBlocker);
+    },
+
+    disableEditMode() {
+      if (editEventMap) {
+        viewer.inputEventBindings.sliceView.removeParent(editEventMap);
+        editEventMap = null;
+      }
+      if (editActionListener) {
+        target.removeEventListener("action:cozy-edit-click", editActionListener);
+        editActionListener = null;
+      }
+      if (editContextMenuBlocker) {
+        target.removeEventListener("contextmenu", editContextMenuBlocker);
+        editContextMenuBlocker = null;
+      }
+    },
+
+    flashSegment(segmentId: number, r: number, g: number, b: number, ms = 200) {
+      const ml = getSegmentationManagedLayer();
+      const colorGroupState = ml?.layer?.displayState?.segmentationColorGroupState?.value;
+      const colorMap = colorGroupState?.segmentStatedColors;
+      if (!colorMap) return;
+      const key = BigInt(segmentId);
+      const prev = colorMap.get(key);
+      colorMap.set(key, packRgba(r, g, b, 0xff));
+      setTimeout(() => {
+        if (prev !== undefined) {
+          colorMap.set(key, prev);
+        } else {
+          const c = LABEL_PALETTE[segmentId % 32];
+          colorMap.set(key, packRgba(c.r, c.g, c.b, 0xff));
+        }
+      }, ms);
+    },
+
     showScreenshotDialog() {
       viewer.showScreenshotDialog();
     },
@@ -499,6 +576,7 @@ export function createNeuroglancerViewer(target: HTMLElement): ViewerHandle {
       disposed = true;
       positionCallback = null;
       pendingSpatialAxes = null;
+      handle.disableEditMode();
       viewer.position.changed.remove(onNgPositionChanged);
       viewer.coordinateSpace.changed.remove(applyPendingSpatialAxes);
       viewer.dispose();

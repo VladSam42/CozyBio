@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useParams, useNavigate, Link } from "react-router"
 import {
   AlertTriangle,
@@ -28,8 +28,10 @@ import { useGraphStore } from "@/stores/graph"
 import { useWorkflowStore } from "@/stores/workflow"
 import { useViewerStore } from "@/stores/viewer"
 import { useDiagnosticsStore } from "@/stores/diagnostics"
+import { useRefineStore } from "@/stores/refine"
 import { fetchProject, runWorkflow as apiRunWorkflow, cancelWorkflow } from "@/lib/api"
 import { ExplorerView } from "@/components/explorer-view"
+import { RefineEditSection } from "@/components/refine-edit-section"
 import { GraphView } from "@/components/graph-view"
 import { CellInfoPanel } from "@/components/cell-info-panel"
 import { ChatPanel } from "@/components/chat-panel"
@@ -181,6 +183,8 @@ export function Workspace() {
   const runGraph = useGraphStore((s) => s.runGraph)
   const selectedNodeId = useGraphStore((s) => s.selectedNodeId)
   const activeWorkflowId = useWorkflowStore((s) => s.activeWorkflowId)
+  const refineActive = useRefineStore((s) => s.active)
+  const refineNodeId = useRefineStore((s) => s.nodeId)
 
   const blockingErrors = useDiagnosticsStore(
     (s) =>
@@ -217,6 +221,14 @@ export function Workspace() {
     if (selectedCell) setConfigTab("info")
   }, [selectedCell])
 
+  // When refine activates, show its config panel
+  useEffect(() => {
+    if (refineActive && refineNodeId) {
+      useGraphStore.getState().setSelectedNode(refineNodeId)
+      setConfigTab("config")
+    }
+  }, [refineActive, refineNodeId])
+
   useEffect(() => {
     if (!httpOk || !id) return
     fetchProject(id)
@@ -240,8 +252,11 @@ export function Workspace() {
       useWorkflowStore.setState({ workflowList: [] })
       useViewerStore.getState().reset()
       useDiagnosticsStore.getState().clear()
+      useRefineStore.getState().reset()
     }
   }, [setCurrentProject])
+
+
 
   const toggle = useCallback(
     (ref: ReturnType<typeof usePanelRef>) => {
@@ -278,8 +293,9 @@ export function Workspace() {
     })
   }, [handleRun])
 
-  useHandle("workspace.run", "Run workflow", handleRun, !running && blockingErrors === 0)
-  useHandle("workspace.runAndWait", "Run workflow and wait for completion", runAndWait, !running && blockingErrors === 0)
+  const canRun = !running && blockingErrors === 0 && !refineActive
+  useHandle("workspace.run", "Run workflow", handleRun, canRun)
+  useHandle("workspace.runAndWait", "Run workflow and wait for completion", runAndWait, canRun)
 
   const [stopping, setStopping] = useState(false)
 
@@ -402,8 +418,9 @@ export function Workspace() {
                   <TooltipTrigger asChild>
                     <Button
                       size="sm"
-                      className={`h-6 gap-1.5 px-2.5 text-[11px] ${blockingErrors > 0 ? "opacity-60" : ""}`}
+                      className={`h-6 gap-1.5 px-2.5 text-[11px] ${!canRun ? "opacity-60" : ""}`}
                       data-testid="workspace.run"
+                      disabled={!canRun}
                       onClick={handleRun}
                     >
                       {blockingErrors > 0 ? (
@@ -414,10 +431,11 @@ export function Workspace() {
                       Run
                     </Button>
                   </TooltipTrigger>
-                  {blockingErrors > 0 && (
+                  {!canRun && (
                     <TooltipContent>
-                      Fix {blockingErrors} issue{blockingErrors !== 1 ? "s" : ""}{" "}
-                      before running
+                      {refineActive
+                        ? "Exit edit mode before running"
+                        : `Fix ${blockingErrors} issue${blockingErrors !== 1 ? "s" : ""} before running`}
                     </TooltipContent>
                   )}
                 </Tooltip>
@@ -473,13 +491,18 @@ export function Workspace() {
             </div>
 
             {/* Tab content */}
-            <div className="min-h-0 flex-1">
+            <div className="min-h-0 flex-1 overflow-y-auto">
               {configTab === "chat" ? (
                 <ChatPanel />
               ) : configTab === "info" ? (
                 <CellInfoPanel />
               ) : selectedNodeId ? (
-                <NodeConfigPanel />
+                <>
+                  {refineActive && refineNodeId === selectedNodeId && (
+                    <RefineEditSection />
+                  )}
+                  <NodeConfigPanel />
+                </>
               ) : (
                 <div className="flex h-full items-center justify-center p-4 text-center text-xs text-muted-foreground">
                   Select a node on the graph to configure it

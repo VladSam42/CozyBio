@@ -354,7 +354,7 @@ class TestRemoveCorrection:
         assert corrected[project["item_id"]]["trainable"] == 0
 
     def test_remove_nonexistent_label(self, project):
-        """Removing a label that doesn't exist should succeed with empty RLE."""
+        """Removing a label that doesn't exist should succeed without logging a correction."""
         start(project["root"], project["project_id"], project["wf_id"], project["node_id"])
         result = correct_remove(
             project["root"], project["wf_id"], project["node_id"],
@@ -364,9 +364,8 @@ class TestRemoveCorrection:
         log_path = _corrections_dir(
             project["root"], project["wf_id"], project["node_id"], project["item_id"],
         ) / "log.json"
-        log = json.loads(log_path.read_text())
-        assert len(log) == 1
-        assert log[0]["mask_rle"] == {}
+        assert not log_path.exists(), "log.json should not be created for nonexistent label"
+        assert result["correction_id"] is None
         assert result["num_labels"] == 2  # both labels still present
 
 
